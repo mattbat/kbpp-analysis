@@ -64,7 +64,7 @@ describe('state persistence, grouped inputs & saved scenarios', () => {
     expect(parsed).not.toBeNull();
     expect(parsed!.inputMode.adultsTogether).toBe(false);
     expect(parsed!.inputMode.kidsTogether).toBe(true);
-    expect(parsed!.viewMode).toBe('household');
+    expect(parsed!.viewMode).toBe('simple');
   });
 
   it('falls back silently to defaults on corrupt or invalid state', () => {

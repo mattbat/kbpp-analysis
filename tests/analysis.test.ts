@@ -4,6 +4,7 @@ import {
   breakEvens,
   canonicalComboKey,
   canonicalComboLabel,
+  filterSimResult,
   groupAnalysisByHousehold,
   histogram,
   meanBreakdown,
@@ -11,7 +12,7 @@ import {
   sensitivity,
 } from '../src/analysis.ts';
 import { cloneInput, DEFAULT_INPUT, DEFAULT_SETTINGS } from '../src/defaults.ts';
-import { DEFAULT_PRICING, enumerateCombos } from '../src/pricing.ts';
+import { DEFAULT_PRICING, enumerateCombos, isSimpleCombo } from '../src/pricing.ts';
 import { simulate } from '../src/simulate.ts';
 import { defaultState } from '../src/ui/state.ts';
 
@@ -96,6 +97,27 @@ describe('analysis', () => {
       }, 0);
       expect(g.winShare).toBeCloseTo(memberSum, 10);
     }
+  });
+
+  it('filterSimResult restricts winners and regret to simple matching plans', () => {
+    const s = { ...DEFAULT_SETTINGS, iterations: 400 };
+    const fullSim = simulate(DEFAULT_INPUT, s, DEFAULT_PRICING);
+    const simpleSim = filterSimResult(fullSim, isSimpleCombo);
+    expect(simpleSim.combos).toHaveLength(13);
+
+    const simpleAnalysis = analyze(simpleSim);
+    const winSum = simpleAnalysis.stats.reduce((acc, st) => acc + st.winShare, 0);
+    expect(winSum).toBeCloseTo(1, 10);
+    for (const st of simpleAnalysis.stats) {
+      expect(st.meanRegret).toBeGreaterThanOrEqual(0);
+    }
+
+    // Simple sensitivity runs cleanly over the simple candidate set
+    const recId = simpleSim.combos[simpleAnalysis.recommendedIndex]!.id;
+    const sRows = sensitivity(DEFAULT_INPUT, s, DEFAULT_PRICING, recId, 150, {
+      simpleOnly: true,
+    });
+    expect(sRows.length).toBeGreaterThan(0);
   });
 
   it('histogram counts sum to N', () => {

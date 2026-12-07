@@ -17,7 +17,7 @@ test.describe('KBPP Membership Analyzer E2E', () => {
     }
   });
 
-  test('runs simulation in Household view and supports toggling to Per-person view', async ({ page }) => {
+  test('runs simulation in Simple view showing Couple Golden/Freedom Eagle and toggles to Mixed views', async ({ page }) => {
     await page.goto('');
     await page.getByTestId('sel-iterations').selectOption('1000');
     await page.getByTestId('btn-run').click();
@@ -25,17 +25,23 @@ test.describe('KBPP Membership Analyzer E2E', () => {
     const recCard = page.getByTestId('rec-card');
     await expect(recCard).toBeVisible({ timeout: 10_000 });
     await expect(recCard).toContainText('%');
-    await expect(page.getByTestId('btn-view-household')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('btn-view-simple')).toHaveAttribute('aria-pressed', 'true');
 
     await expect(page.getByTestId('chart-wins')).toBeVisible();
     await expect(page.getByTestId('chart-hist')).toBeVisible();
-    await expect(page.getByTestId('tbl-compare')).toBeVisible();
 
-    // Toggle to Per-person view and back
-    await page.getByTestId('btn-view-detailed').click();
-    await expect(page.getByTestId('btn-view-detailed')).toHaveAttribute('aria-pressed', 'true');
+    const compareTbl = page.getByTestId('tbl-compare');
+    await expect(compareTbl).toBeVisible();
+    await expect(compareTbl).toContainText('Couple Golden Eagle');
+    await expect(compareTbl).toContainText('Couple Freedom Eagle');
+
+    // Toggle to Mixed (household), Mixed (A1 / A2), and back to Simple
     await page.getByTestId('btn-view-household').click();
     await expect(page.getByTestId('btn-view-household')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('btn-view-detailed').click();
+    await expect(page.getByTestId('btn-view-detailed')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('btn-view-simple').click();
+    await expect(page.getByTestId('btn-view-simple')).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('validates min <= mode <= max and disables Run on error', async ({ page }) => {

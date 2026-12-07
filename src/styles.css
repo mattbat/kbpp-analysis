@@ -315,24 +315,26 @@ a {
 
 .segmented-control {
   display: inline-flex;
+  flex-wrap: wrap;
   background: var(--panel-alt);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 3px;
   gap: 3px;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .seg-btn {
   border: none;
   background: transparent;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  padding: 0.45rem 0.8rem;
+  padding: 0.42rem 0.65rem;
   min-height: 38px;
   border-radius: 6px;
   cursor: pointer;
+  flex: 1 1 auto;
   transition: background 0.15s ease, color 0.15s ease;
 }
 

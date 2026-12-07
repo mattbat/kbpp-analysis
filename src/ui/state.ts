@@ -17,7 +17,7 @@ export interface InputMode {
   kidsTogether: boolean;
 }
 
-export type ViewMode = 'household' | 'detailed';
+export type ViewMode = 'simple' | 'household' | 'detailed';
 
 export interface AppState {
   input: HouseholdInput;
@@ -106,7 +106,7 @@ export function defaultState(): AppState {
       adultsTogether: true,
       kidsTogether: true,
     },
-    viewMode: 'household',
+    viewMode: 'simple',
   };
 }
 
@@ -328,9 +328,11 @@ export function validateState(raw: unknown): AppState | null {
     };
   }
 
-  let viewMode: ViewMode = 'household';
+  let viewMode: ViewMode = 'simple';
   if (obj.viewMode !== undefined) {
-    if (obj.viewMode !== 'household' && obj.viewMode !== 'detailed') return null;
+    if (obj.viewMode !== 'simple' && obj.viewMode !== 'household' && obj.viewMode !== 'detailed') {
+      return null;
+    }
     viewMode = obj.viewMode;
   }
 

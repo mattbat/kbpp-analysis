@@ -6,6 +6,7 @@ import {
   eligibleKidOptions,
   enumerateAdultSetups,
   enumerateCombos,
+  isSimpleCombo,
   priceYear,
   splitIndoor,
   type HouseholdYear,
@@ -37,6 +38,37 @@ describe('pricing', () => {
     dropAnyPaid.gopb.keep = false;
     dropAnyPaid.gopb.coveredRule = 'anyPaidAdult';
     expect(enumerateCombos(dropAnyPaid)).toHaveLength(227);
+  });
+
+  it('identifies matching simple-view plans and applies couple discount only when both adults match', () => {
+    const combos = enumerateCombos(DEFAULT_PRICING);
+    const simple = combos.filter(isSimpleCombo);
+    // 2 (daily) + 3 (couple eagle) + 4 (couple golden) + 4 (couple freedom) = 13
+    expect(simple).toHaveLength(13);
+    expect(simple.some((c) => c.adults.kind === 'couple' && c.adults.tiers[0] === 'golden')).toBe(
+      true,
+    );
+    expect(simple.some((c) => c.adults.kind === 'couple' && c.adults.tiers[0] === 'freedom')).toBe(
+      true,
+    );
+
+    // Couple Freedom ($1,845) uses couple discount vs 2×$960 ($1,920)
+    const cplFreedom = simple.find(
+      (c) => c.id === 'couple-freedom|k1-daily|k2-daily|gopb-0',
+    )!;
+    expect(cplFreedom.fixedCost).toBe(1845);
+
+    // Mixed Freedom + Golden uses individual fees ($960 + $720 = $1,680), NO couple discount
+    const mixedFG = combos.find(
+      (c) => c.id === 'ind-freedom-golden|k1-daily|k2-daily|gopb-0',
+    )!;
+    expect(isSimpleCombo(mixedFG)).toBe(false);
+    expect(mixedFG.fixedCost).toBe(960 + 720);
+
+    // With keep = false, daily has 2 GOPB variants × 2 matching kid pairs → 15 simple plans
+    const noKeep = clonePricing(DEFAULT_PRICING);
+    noKeep.gopb.keep = false;
+    expect(enumerateCombos(noKeep).filter(isSimpleCombo)).toHaveLength(15);
   });
 
   it('enforces kid add-on eligibility rules', () => {

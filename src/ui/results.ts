@@ -1,6 +1,8 @@
 import {
+  analyze,
   breakEvens,
   canonicalComboLabel,
+  filterSimResult,
   groupAnalysisByHousehold,
   meanBreakdown,
   sensitivity,
@@ -11,7 +13,7 @@ import {
   type SensitivityRow,
 } from '../analysis.ts';
 import { pertParams } from '../pert.ts';
-import { TIERS, type PricingConfig, type Tier } from '../pricing.ts';
+import { isSimpleCombo, TIERS, type PricingConfig, type Tier } from '../pricing.ts';
 import { correlationMatrix } from '../random.ts';
 import { PARAMS, type HouseholdInput, type SimResult, type SimSettings } from '../simulate.ts';
 import {
@@ -61,8 +63,8 @@ interface DisplayRow {
 }
 
 function buildDisplayRows(
-  sim: SimResult,
-  analysis: Analysis,
+  activeSim: SimResult,
+  activeAnalysis: Analysis,
   household: HouseholdAnalysis,
   viewMode: ViewMode,
 ): {
@@ -91,8 +93,8 @@ function buildDisplayRows(
     return { rows, recommended, lowestMean, lowestRegret };
   }
 
-  const rows: DisplayRow[] = analysis.stats.map((st) => {
-    const combo = sim.combos[st.index]!;
+  const rows: DisplayRow[] = activeAnalysis.stats.map((st) => {
+    const combo = activeSim.combos[st.index]!;
     return {
       keyOrId: combo.id,
       label: combo.label,
@@ -108,44 +110,56 @@ function buildDisplayRows(
     };
   });
   const recommended = rows[0]!;
-  const lowestMean = rows.find((r) => r.repIndex === analysis.lowestMeanIndex) ?? recommended;
-  const lowestRegret = rows.find((r) => r.repIndex === analysis.lowestRegretIndex) ?? recommended;
+  const lowestMean = rows.find((r) => r.repIndex === activeAnalysis.lowestMeanIndex) ?? recommended;
+  const lowestRegret = rows.find((r) => r.repIndex === activeAnalysis.lowestRegretIndex) ?? recommended;
   return { rows, recommended, lowestMean, lowestRegret };
 }
 
-function renderViewToggle(viewMode: ViewMode, totalCombos: number, totalGroups: number): string {
+function renderViewToggle(
+  viewMode: ViewMode,
+  simpleCount: number,
+  totalGroups: number,
+  totalCombos: number,
+): string {
+  const desc =
+    viewMode === 'simple'
+      ? `Same plan for both adults (couple rate applies) & same option for both kids (${simpleCount} plans — Daily, Couple Eagle, Couple Golden Eagle, Couple Freedom Eagle)`
+      : viewMode === 'household'
+        ? `Allows mixed plans per person (couple discount only when both adults match), grouping symmetric pairs (${totalGroups} options)`
+        : `Allows mixed plans per person, showing every Adult 1 / Adult 2 & Kid 1 / Kid 2 orientation (${totalCombos} combos)`;
+
   return `
     <div class="view-toggle-bar" data-testid="view-mode-bar">
       <div class="view-toggle-copy">
-        <strong>Results view</strong>
-        <span>
-          ${
-            viewMode === 'household'
-              ? `Combining symmetric plans (${totalGroups} household options from ${totalCombos} combos)`
-              : `Showing every Adult 1 / Adult 2 & Kid 1 / Kid 2 orientation (${totalCombos} combos)`
-          }
-        </span>
+        <strong>Plan options view</strong>
+        <span>${desc}</span>
       </div>
-      <div class="segmented-control" role="group" aria-label="Results view mode">
+      <div class="segmented-control" role="group" aria-label="Plan options view mode">
+        <button
+          type="button"
+          class="seg-btn${viewMode === 'simple' ? ' active' : ''}"
+          data-testid="btn-view-simple"
+          aria-pressed="${viewMode === 'simple'}"
+        >Simple (same plan)</button>
         <button
           type="button"
           class="seg-btn${viewMode === 'household' ? ' active' : ''}"
           data-testid="btn-view-household"
           aria-pressed="${viewMode === 'household'}"
-        >Household</button>
+        >Mixed (household)</button>
         <button
           type="button"
           class="seg-btn${viewMode === 'detailed' ? ' active' : ''}"
           data-testid="btn-view-detailed"
           aria-pressed="${viewMode === 'detailed'}"
-        >Per-person</button>
+        >Mixed (A1 / A2)</button>
       </div>
     </div>
   `;
 }
 
 function renderRecommendationCard(
-  sim: SimResult,
+  activeSim: SimResult,
   input: HouseholdInput,
   inputMode: InputMode,
   viewMode: ViewMode,
@@ -154,7 +168,7 @@ function renderRecommendationCard(
   lowestRegret: DisplayRow,
   optimalMean: number,
 ): string {
-  const repCombo = sim.combos[recommended.repIndex]!;
+  const repCombo = activeSim.combos[recommended.repIndex]!;
   const [a1Tier, a2Tier] = repCombo.adults.tiers;
   const assignHint =
     viewMode === 'household' &&
@@ -180,11 +194,11 @@ function renderRecommendationCard(
 
   return `
     <section class="panel rec-card" data-testid="rec-card">
-      <div class="rec-eyebrow">Most Often Cheapest</div>
+      <div class="rec-eyebrow">${viewMode === 'simple' ? 'Most Often Cheapest (Matching Plans)' : 'Most Often Cheapest'}</div>
       <h2 class="rec-title">${escapeHtml(recommended.label)}</h2>
       ${assignHint}
       <p style="margin: 0 0 0.35rem; font-size: 0.92rem;">
-        Cheapest in <strong>${fmtPct(recommended.winShare)}</strong> of ${sim.iterations.toLocaleString('en-US')} simulated years
+        Cheapest in <strong>${fmtPct(recommended.winShare)}</strong> of ${activeSim.iterations.toLocaleString('en-US')} simulated years
         <span style="color: var(--muted);">(±${fmtPct(recommended.winSE)} SE)</span>
       </p>
       <div class="rec-metrics">
@@ -214,17 +228,18 @@ function renderRecommendationCard(
 }
 
 function renderComparisonTable(rows: DisplayRow[], viewMode: ViewMode): string {
-  const top10 = rows.slice(0, 10);
+  // In Simple mode show ALL matching plans (13–15) so Couple Golden Eagle & Couple Freedom Eagle are always visible.
+  const shown = viewMode === 'simple' ? rows : rows.slice(0, 10);
 
-  const minFixed = Math.min(...top10.map((s) => s.fixedCost));
-  const maxWin = Math.max(...top10.map((s) => s.winShare));
-  const minMean = Math.min(...top10.map((s) => s.mean));
-  const minMedian = Math.min(...top10.map((s) => s.median));
-  const minP10 = Math.min(...top10.map((s) => s.p10));
-  const minP90 = Math.min(...top10.map((s) => s.p90));
-  const minRegret = Math.min(...top10.map((s) => s.meanRegret));
+  const minFixed = Math.min(...shown.map((s) => s.fixedCost));
+  const maxWin = Math.max(...shown.map((s) => s.winShare));
+  const minMean = Math.min(...shown.map((s) => s.mean));
+  const minMedian = Math.min(...shown.map((s) => s.median));
+  const minP10 = Math.min(...shown.map((s) => s.p10));
+  const minP90 = Math.min(...shown.map((s) => s.p90));
+  const minRegret = Math.min(...shown.map((s) => s.meanRegret));
 
-  const rowsHtml = top10
+  const rowsHtml = shown
     .map((st, idx) => {
       const cls = (cond: boolean) => (cond ? ' class="best-cell"' : '');
       return `
@@ -242,9 +257,16 @@ function renderComparisonTable(rows: DisplayRow[], viewMode: ViewMode): string {
     })
     .join('');
 
+  const heading =
+    viewMode === 'simple'
+      ? `All ${shown.length} matching household plans`
+      : viewMode === 'household'
+        ? 'Top 10 mixed household plans'
+        : 'Top 10 per-person combinations';
+
   return `
     <section class="panel">
-      <h2>Top 10 ${viewMode === 'household' ? 'household plans' : 'combinations'}</h2>
+      <h2>${heading}</h2>
       <p class="section-desc">Sorted by how often each option is cheapest. Highlighted cells mark the best value in each column.</p>
       <div class="table-wrap">
         <table class="data-table" data-testid="tbl-compare">
@@ -390,19 +412,19 @@ function renderBreakEvens(rows: BreakEvenRow[]): string {
 }
 
 function renderConsiderations(
-  sim: SimResult,
+  activeSim: SimResult,
   rows: DisplayRow[],
   cfg: PricingConfig,
   beRows: BreakEvenRow[],
 ): string {
-  const top3Combos = rows.slice(0, 3).map((s) => sim.combos[s.repIndex]!);
+  const top3Combos = rows.slice(0, 3).map((s) => activeSim.combos[s.repIndex]!);
   const eagleInTop3 = top3Combos.some(
     (c) => c.adults.tiers[0] === 'eagle' || c.adults.tiers[1] === 'eagle',
   );
 
   const freedomWinShare = rows
     .filter((s) => {
-      const c = sim.combos[s.repIndex]!;
+      const c = activeSim.combos[s.repIndex]!;
       return c.adults.tiers[0] === 'freedom' || c.adults.tiers[1] === 'freedom';
     })
     .reduce((acc, s) => acc + s.winShare, 0);
@@ -424,6 +446,9 @@ function renderConsiderations(
     );
   }
 
+  bullets.push(
+    `<strong>Couple discount:</strong> Couple rates (Eagle ${fmtMoney(cfg.coupleFee.eagle)}, Golden Eagle ${fmtMoney(cfg.coupleFee.golden)}, Freedom Eagle ${fmtMoney(cfg.coupleFee.freedom)}) apply only when both adults choose the same paid tier. Mixed-tier adult plans are priced as two individual memberships.`,
+  );
   bullets.push(
     `<strong>Booking windows:</strong> Daily 2 days in advance, Eagle 7 days, Golden Eagle and Freedom Eagle 12 days.`,
   );
@@ -471,9 +496,11 @@ function renderShowYourWork(
   input: HouseholdInput,
   settings: SimSettings,
   cfg: PricingConfig,
-  sim: SimResult,
+  activeSim: SimResult,
   recommended: DisplayRow,
+  simpleCount: number,
   totalGroups: number,
+  totalCombos: number,
   viewMode: ViewMode,
 ): string {
   const rateRows = TIERS.map((t) => {
@@ -522,11 +549,11 @@ function renderShowYourWork(
     )
     .join('');
 
-  const sampleRows = sim.sampleYears
+  const sampleRows = activeSim.sampleYears
     .map((year, idx) => {
-      const best = sim.combos[sim.bestIndex[idx]!]!;
+      const best = activeSim.combos[activeSim.bestIndex[idx]!]!;
       const label = viewMode === 'household' ? canonicalComboLabel(best) : best.label;
-      const cost = sim.bestCost[idx]!;
+      const cost = activeSim.bestCost[idx]!;
       const pCells = year
         .map(
           (py) =>
@@ -567,7 +594,7 @@ function renderShowYourWork(
           </div>
           <p class="section-desc" style="margin-top: 0.45rem;">
             Kid fees: Daily $0 · Eagle add-on ${fmtMoney(cfg.kidFee.eagleAddOn)} · Golden add-on ${fmtMoney(cfg.kidFee.goldenAddOn)} · Junior ${fmtMoney(cfg.kidFee.junior)}.
-            Enumerated combinations: <strong>${sim.combos.length}</strong> (${totalGroups} distinct household plans when combining symmetric A1/A2 &amp; Kid 1/Kid 2 pairs).
+            Matching plans (Simple view): <strong>${simpleCount}</strong> · Full enumerated combos: <strong>${totalCombos}</strong> (${totalGroups} household groups).
           </p>
         </div>
 
@@ -647,7 +674,7 @@ GOPB rule: covered = ${cfg.gopb.coveredRule === 'allPaidAdults' ? '(a1 != daily 
         <div class="work-section">
           <h4>6. Monte Carlo convergence</h4>
           <p class="section-desc">
-            With N = ${sim.iterations.toLocaleString('en-US')} simulated years, the standard error of the top plan's win share is
+            With N = ${activeSim.iterations.toLocaleString('en-US')} simulated years, the standard error of the top plan's win share is
             SE = √(p(1 − p) / N) = <strong>±${fmtPct(recommended.winSE)}</strong> (95% CI ≈ ±${fmtPct(1.96 * recommended.winSE)}).
           </p>
         </div>
@@ -669,35 +696,40 @@ export function renderResults(
 ): void {
   cancelPendingResults();
 
+  const simpleSim = filterSimResult(sim, isSimpleCombo);
   const household = groupAnalysisByHousehold(sim, analysis);
+
+  const activeSim = viewMode === 'simple' ? simpleSim : sim;
+  const activeAnalysis = viewMode === 'simple' ? analyze(simpleSim) : analysis;
+
   const { rows, recommended, lowestMean, lowestRegret } = buildDisplayRows(
-    sim,
-    analysis,
+    activeSim,
+    activeAnalysis,
     household,
     viewMode,
   );
 
-  const repCombo = sim.combos[recommended.repIndex]!;
+  const repCombo = activeSim.combos[recommended.repIndex]!;
   const breakdown = meanBreakdown(repCombo, input, settings, cfg);
   const beRows = breakEvens(cfg);
 
   root.innerHTML = `
     <div class="results-stack">
-      ${renderViewToggle(viewMode, sim.combos.length, household.groups.length)}
+      ${renderViewToggle(viewMode, simpleSim.combos.length, household.groups.length, sim.combos.length)}
 
       ${renderRecommendationCard(
-        sim,
+        activeSim,
         input,
         inputMode,
         viewMode,
         recommended,
         lowestMean,
         lowestRegret,
-        analysis.optimal.mean,
+        activeAnalysis.optimal.mean,
       )}
 
       <section class="panel">
-        <h2>Win share by ${viewMode === 'household' ? 'household plan' : 'combination'}</h2>
+        <h2>Win share by ${viewMode === 'simple' ? 'matching plan' : viewMode === 'household' ? 'household plan' : 'combination'}</h2>
         <p class="section-desc">Percentage of simulated years each option finished cheapest (top 8 plus all others).</p>
         <div class="chart-box">
           <canvas data-testid="chart-wins" aria-label="Win share bar chart"></canvas>
@@ -728,15 +760,17 @@ export function renderResults(
 
       ${renderBreakEvens(beRows)}
 
-      ${renderConsiderations(sim, rows, cfg, beRows)}
+      ${renderConsiderations(activeSim, rows, cfg, beRows)}
 
       ${renderShowYourWork(
         input,
         settings,
         cfg,
-        sim,
+        activeSim,
         recommended,
+        simpleSim.combos.length,
         household.groups.length,
+        sim.combos.length,
         viewMode,
       )}
     </div>
@@ -744,6 +778,9 @@ export function renderResults(
 
   root.hidden = false;
 
+  root.querySelector<HTMLButtonElement>('[data-testid="btn-view-simple"]')?.addEventListener('click', () => {
+    if (viewMode !== 'simple') onChangeViewMode('simple');
+  });
   root.querySelector<HTMLButtonElement>('[data-testid="btn-view-household"]')?.addEventListener('click', () => {
     if (viewMode !== 'household') onChangeViewMode('household');
   });
@@ -760,7 +797,7 @@ export function renderResults(
   const winsCanvas = root.querySelector<HTMLCanvasElement>('[data-testid="chart-wins"]');
   const histCanvas = root.querySelector<HTMLCanvasElement>('[data-testid="chart-hist"]');
   if (winsCanvas) renderWinShareChart(winsCanvas, chartRows);
-  if (histCanvas) renderHistogramChart(histCanvas, sim, chartRows);
+  if (histCanvas) renderHistogramChart(histCanvas, activeSim, chartRows);
 
   // Defer tornado sensitivity so main results paint immediately.
   tornadoTimer = window.setTimeout(() => {
@@ -775,6 +812,7 @@ export function renderResults(
         adultsTogether: inputMode.adultsTogether,
         kidsTogether: inputMode.kidsTogether,
         groupByHousehold: viewMode === 'household',
+        simpleOnly: viewMode === 'simple',
       },
     );
     const tornadoCanvas = root.querySelector<HTMLCanvasElement>('[data-testid="chart-tornado"]');

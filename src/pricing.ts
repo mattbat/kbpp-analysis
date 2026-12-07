@@ -275,6 +275,14 @@ export function enumerateCombos(cfg: PricingConfig): Combo[] {
   return combos;
 }
 
+export function isSimpleCombo(combo: Combo): boolean {
+  const sameAdults =
+    combo.adults.kind === 'couple' ||
+    (combo.adults.tiers[0] === 'daily' && combo.adults.tiers[1] === 'daily');
+  const sameKids = combo.kids[0] === combo.kids[1];
+  return sameAdults && sameKids;
+}
+
 export function splitIndoor(n: number, indoorPct: number): { inside: number; outside: number } {
   const inside = Math.round((n * indoorPct) / 100);
   return { inside, outside: n - inside };

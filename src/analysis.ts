@@ -1,6 +1,7 @@
 import { cloneInput } from './defaults.ts';
 import {
   adultSetupFee,
+  isSimpleCombo,
   kidOptionFee,
   priceYear,
   TIER_RANK,
@@ -88,6 +89,7 @@ export interface SensitivityOptions {
   adultsTogether?: boolean;
   kidsTogether?: boolean;
   groupByHousehold?: boolean;
+  simpleOnly?: boolean;
 }
 
 export interface BreakEvenItem {
@@ -244,6 +246,65 @@ export function groupAnalysisByHousehold(sim: SimResult, analysis: Analysis): Ho
     lowestMeanGroup,
     lowestRegretGroup,
     optimal: analysis.optimal,
+  };
+}
+
+/**
+ * Filters a completed SimResult to a subset of candidate combos (e.g. simple
+ * matching-plan combos) and recomputes per-iteration winners and best costs
+ * over that subset without re-running the Monte Carlo draws.
+ */
+export function filterSimResult(
+  r: SimResult,
+  predicate: (combo: Combo) => boolean,
+): SimResult {
+  const keepIndices: number[] = [];
+  const combos: Combo[] = [];
+  for (let c = 0; c < r.combos.length; c++) {
+    const combo = r.combos[c]!;
+    if (predicate(combo)) {
+      keepIndices.push(c);
+      combos.push(combo);
+    }
+  }
+
+  const origC = r.combos.length;
+  const subC = combos.length;
+  const N = r.iterations;
+  const costs = new Float32Array(N * subC);
+  const bestIndex = new Int32Array(N);
+  const bestCost = new Float64Array(N);
+
+  for (let i = 0; i < N; i++) {
+    const origOff = i * origC;
+    const subOff = i * subC;
+    let minTotal = Infinity;
+    let minFixed = Infinity;
+    let minIdx = 0;
+
+    for (let sc = 0; sc < subC; sc++) {
+      const total = r.costs[origOff + keepIndices[sc]!]!;
+      const fixed = combos[sc]!.fixedCost;
+      costs[subOff + sc] = total;
+
+      if (total < minTotal || (total === minTotal && fixed < minFixed)) {
+        minTotal = total;
+        minFixed = fixed;
+        minIdx = sc;
+      }
+    }
+
+    bestIndex[i] = minIdx;
+    bestCost[i] = minTotal;
+  }
+
+  return {
+    combos,
+    iterations: N,
+    costs,
+    bestIndex,
+    bestCost,
+    sampleYears: r.sampleYears,
   };
 }
 
@@ -501,7 +562,8 @@ export function sensitivity(
 ): SensitivityRow[] {
   const adultsTogether = options.adultsTogether ?? false;
   const kidsTogether = options.kidsTogether ?? false;
-  const groupByHousehold = options.groupByHousehold ?? false;
+  const simpleOnly = options.simpleOnly ?? false;
+  const groupByHousehold = simpleOnly ? false : (options.groupByHousehold ?? false);
 
   const rows: SensitivityRow[] = [];
   const sensSettings: SimSettings = { ...s, iterations };
@@ -533,7 +595,8 @@ export function sensitivity(
       if (target.pairWith !== undefined && param !== 'courtHours') {
         lowInput[target.pairWith]![param] = { min: range.min, mode: range.min, max: range.min };
       }
-      const lowRes = simulate(lowInput, sensSettings, cfg);
+      const rawLow = simulate(lowInput, sensSettings, cfg);
+      const lowRes = simpleOnly ? filterSimResult(rawLow, isSimpleCombo) : rawLow;
       const lowStats = winShareOf(lowRes, baselineKeyOrId, groupByHousehold);
 
       const highInput = cloneInput(input);
@@ -541,7 +604,8 @@ export function sensitivity(
       if (target.pairWith !== undefined && param !== 'courtHours') {
         highInput[target.pairWith]![param] = { min: range.max, mode: range.max, max: range.max };
       }
-      const highRes = simulate(highInput, sensSettings, cfg);
+      const rawHigh = simulate(highInput, sensSettings, cfg);
+      const highRes = simpleOnly ? filterSimResult(rawHigh, isSimpleCombo) : rawHigh;
       const highStats = winShareOf(highRes, baselineKeyOrId, groupByHousehold);
 
       rows.push({

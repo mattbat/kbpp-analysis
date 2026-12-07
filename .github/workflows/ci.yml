@@ -55,7 +55,7 @@ jobs:
 
   deploy:
     name: Deploy to GitHub Pages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [test, e2e]
     runs-on: ubuntu-latest
     permissions:
@@ -77,5 +77,6 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
+      - run: sleep 3
       - id: deployment
         uses: actions/deploy-pages@v4

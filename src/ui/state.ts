@@ -208,6 +208,13 @@ function parsePricing(raw: unknown): PricingConfig | null {
   ) {
     return null;
   }
+  const freedomAddOnFee =
+    kid.freedomAddOn === undefined
+      ? DEFAULT_PRICING.kidFee.freedomAddOn
+      : isFiniteNonNeg(kid.freedomAddOn)
+        ? kid.freedomAddOn
+        : null;
+  if (freedomAddOnFee === null) return null;
 
   if (!c.gopb || typeof c.gopb !== 'object') return null;
   const gopb = c.gopb as Record<string, unknown>;
@@ -221,6 +228,13 @@ function parsePricing(raw: unknown): PricingConfig | null {
   }
 
   if (typeof c.freedomAllowsGoldenAddOn !== 'boolean') return null;
+  const freedomAllowsFreedomAddOn =
+    c.freedomAllowsFreedomAddOn === undefined
+      ? DEFAULT_PRICING.freedomAllowsFreedomAddOn
+      : typeof c.freedomAllowsFreedomAddOn === 'boolean'
+        ? c.freedomAllowsFreedomAddOn
+        : null;
+  if (freedomAllowsFreedomAddOn === null) return null;
 
   return {
     rates: parsedRates as Record<(typeof TIERS)[number], UsageRates>,
@@ -238,6 +252,7 @@ function parsePricing(raw: unknown): PricingConfig | null {
     kidFee: {
       eagleAddOn: kid.eagleAddOn,
       goldenAddOn: kid.goldenAddOn,
+      freedomAddOn: freedomAddOnFee,
       junior: kid.junior,
     },
     gopb: {
@@ -247,6 +262,7 @@ function parsePricing(raw: unknown): PricingConfig | null {
       coveredRule: gopb.coveredRule,
     },
     freedomAllowsGoldenAddOn: c.freedomAllowsGoldenAddOn,
+    freedomAllowsFreedomAddOn,
   };
 }
 

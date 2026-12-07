@@ -583,6 +583,10 @@ export function createForm(
               <input id="fee-kid-golden" class="num-input" type="number" inputmode="decimal" min="0" step="any" value="${state.pricing.kidFee.goldenAddOn}" data-kid-fee="goldenAddOn" />
             </div>
             <div class="field-group">
+              <label for="fee-kid-freedom">Freedom add-on ($/yr)</label>
+              <input id="fee-kid-freedom" class="num-input" type="number" inputmode="decimal" min="0" step="any" value="${state.pricing.kidFee.freedomAddOn}" data-kid-fee="freedomAddOn" />
+            </div>
+            <div class="field-group">
               <label for="fee-kid-junior">Junior standalone ($/yr)</label>
               <input id="fee-kid-junior" class="num-input" type="number" inputmode="decimal" min="0" step="any" value="${state.pricing.kidFee.junior}" data-kid-fee="junior" />
             </div>
@@ -607,6 +611,15 @@ export function createForm(
               <option value="anyPaidAdult" ${state.pricing.gopb.coveredRule === 'anyPaidAdult' ? 'selected' : ''}>At least one adult is on a paid KBPP plan</option>
             </select>
           </div>
+
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              data-testid="chk-freedom-freedom-addon"
+              ${state.pricing.freedomAllowsFreedomAddOn ? 'checked' : ''}
+            />
+            <span>Allow Freedom kid add-on (<span data-lbl-freedom-addon>$${state.pricing.kidFee.freedomAddOn}</span>, $0 usage) with Freedom adult</span>
+          </label>
 
           <label class="checkbox-row">
             <input
@@ -993,12 +1006,15 @@ export function createForm(
     root.querySelectorAll<HTMLInputElement>('[data-kid-fee]').forEach((el) => {
       el.addEventListener('input', () => {
         if (el.value.trim() === '') return;
-        const field = el.dataset.kidFee as 'eagleAddOn' | 'goldenAddOn' | 'junior';
+        const field = el.dataset.kidFee as 'eagleAddOn' | 'goldenAddOn' | 'freedomAddOn' | 'junior';
         const val = Number(el.value);
         if (Number.isFinite(val) && val >= 0) {
           getState().pricing.kidFee[field] = val;
           if (field === 'goldenAddOn') {
             const lbl = root.querySelector<HTMLElement>('[data-lbl-golden-addon]');
+            if (lbl) lbl.textContent = `$${val}`;
+          } else if (field === 'freedomAddOn') {
+            const lbl = root.querySelector<HTMLElement>('[data-lbl-freedom-addon]');
             if (lbl) lbl.textContent = `$${val}`;
           }
           callbacks.onChange();
@@ -1025,6 +1041,12 @@ export function createForm(
     const selCovered = root.querySelector<HTMLSelectElement>('[data-testid="sel-gopb-covered"]');
     selCovered?.addEventListener('change', () => {
       getState().pricing.gopb.coveredRule = selCovered.value as 'allPaidAdults' | 'anyPaidAdult';
+      callbacks.onChange();
+    });
+
+    const chkFreedomOwnAddon = root.querySelector<HTMLInputElement>('[data-testid="chk-freedom-freedom-addon"]');
+    chkFreedomOwnAddon?.addEventListener('change', () => {
+      getState().pricing.freedomAllowsFreedomAddOn = chkFreedomOwnAddon.checked;
       callbacks.onChange();
     });
 

@@ -27,30 +27,38 @@ describe('pricing', () => {
   });
 
   it('enumerates exact expected combo counts across GOPB modes', () => {
-    expect(enumerateCombos(DEFAULT_PRICING)).toHaveLength(223);
+    expect(enumerateCombos(DEFAULT_PRICING)).toHaveLength(286);
 
     const dropAllPaid = clonePricing(DEFAULT_PRICING);
     dropAllPaid.gopb.keep = false;
     dropAllPaid.gopb.coveredRule = 'allPaidAdults';
-    expect(enumerateCombos(dropAllPaid)).toHaveLength(309);
+    expect(enumerateCombos(dropAllPaid)).toHaveLength(390);
 
     const dropAnyPaid = clonePricing(DEFAULT_PRICING);
     dropAnyPaid.gopb.keep = false;
     dropAnyPaid.gopb.coveredRule = 'anyPaidAdult';
-    expect(enumerateCombos(dropAnyPaid)).toHaveLength(227);
+    expect(enumerateCombos(dropAnyPaid)).toHaveLength(290);
   });
 
   it('identifies matching simple-view plans and applies couple discount only when both adults match', () => {
     const combos = enumerateCombos(DEFAULT_PRICING);
     const simple = combos.filter(isSimpleCombo);
-    // 2 (daily) + 3 (couple eagle) + 4 (couple golden) + 4 (couple freedom) = 13
-    expect(simple).toHaveLength(13);
+    // 2 (daily) + 3 (couple eagle) + 4 (couple golden) + 5 (couple freedom) = 14
+    expect(simple).toHaveLength(14);
     expect(simple.some((c) => c.adults.kind === 'couple' && c.adults.tiers[0] === 'golden')).toBe(
       true,
     );
     expect(simple.some((c) => c.adults.kind === 'couple' && c.adults.tiers[0] === 'freedom')).toBe(
       true,
     );
+    expect(
+      simple.some(
+        (c) =>
+          c.adults.kind === 'couple' &&
+          c.adults.tiers[0] === 'freedom' &&
+          c.kids[0] === 'freedomAddOn',
+      ),
+    ).toBe(true);
 
     // Couple Freedom ($1,845) uses couple discount vs 2×$960 ($1,920)
     const cplFreedom = simple.find(
@@ -65,10 +73,10 @@ describe('pricing', () => {
     expect(isSimpleCombo(mixedFG)).toBe(false);
     expect(mixedFG.fixedCost).toBe(960 + 720);
 
-    // With keep = false, daily has 2 GOPB variants × 2 matching kid pairs → 15 simple plans
+    // With keep = false, daily has 2 GOPB variants × 2 matching kid pairs → 16 simple plans
     const noKeep = clonePricing(DEFAULT_PRICING);
     noKeep.gopb.keep = false;
-    expect(enumerateCombos(noKeep).filter(isSimpleCombo)).toHaveLength(15);
+    expect(enumerateCombos(noKeep).filter(isSimpleCombo)).toHaveLength(16);
   });
 
   it('enforces kid add-on eligibility rules', () => {
@@ -86,13 +94,19 @@ describe('pricing', () => {
 
     expect(
       eligibleKidOptions({ kind: 'couple', tiers: ['freedom', 'freedom'] }, DEFAULT_PRICING),
-    ).toEqual(['daily', 'eagleAddOn', 'goldenAddOn', 'junior']);
+    ).toEqual(['daily', 'eagleAddOn', 'freedomAddOn', 'goldenAddOn', 'junior']);
 
     const noFreedomGolden = clonePricing(DEFAULT_PRICING);
     noFreedomGolden.freedomAllowsGoldenAddOn = false;
     expect(
       eligibleKidOptions({ kind: 'couple', tiers: ['freedom', 'freedom'] }, noFreedomGolden),
-    ).toEqual(['daily', 'eagleAddOn', 'junior']);
+    ).toEqual(['daily', 'eagleAddOn', 'freedomAddOn', 'junior']);
+
+    const noFreedomOwn = clonePricing(DEFAULT_PRICING);
+    noFreedomOwn.freedomAllowsFreedomAddOn = false;
+    expect(
+      eligibleKidOptions({ kind: 'couple', tiers: ['freedom', 'freedom'] }, noFreedomOwn),
+    ).toEqual(['daily', 'eagleAddOn', 'goldenAddOn', 'junior']);
   });
 
   it('splits indoor/outdoor counts with rounding and conservation', () => {
@@ -279,16 +293,17 @@ describe('pricing', () => {
       );
     });
 
-    it('Couple Freedom total equals fixedCost when kids have 0 usage', () => {
-      const freedomCombo = combos.find(
-        (c) => c.id === 'couple-freedom|k1-goldenAddOn|k2-goldenAddOn|gopb-0',
+    it('Couple Freedom + Freedom kid add-ons is a true all-you-can-play cap for ANY adult & kid usage', () => {
+      const capCombo = combos.find(
+        (c) => c.id === 'couple-freedom|k1-freedomAddOn|k2-freedomAddOn|gopb-0',
       )!;
+      expect(capCombo.fixedCost).toBe(2045);
       fc.assert(
-        fc.property(personYearArb, personYearArb, (a1, a2) => {
-          const zeroKid = { openPlay: 0, events: 0, courtHours: 0, indoorPct: 50 };
-          const year: HouseholdYear = [a1, a2, zeroKid, zeroKid];
-          const yc = priceYear(freedomCombo, year, DEFAULT_PRICING);
-          expect(yc.total).toBe(freedomCombo.fixedCost);
+        fc.property(householdYearArb, (year) => {
+          const yc = priceYear(capCombo, year, DEFAULT_PRICING);
+          expect(yc.total).toBe(2045);
+          expect(yc.court).toBe(0);
+          expect(yc.perPersonUsage).toEqual([0, 0, 0, 0]);
         }),
         { numRuns: 50 },
       );

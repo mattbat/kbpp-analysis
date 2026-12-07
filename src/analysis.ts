@@ -1,9 +1,12 @@
 import { cloneInput } from './defaults.ts';
 import {
   adultSetupFee,
+  bookerTierFor,
   isSimpleCombo,
+  KID_RATE_TIER,
   kidOptionFee,
   priceYear,
+  splitIndoor,
   TIER_RANK,
   type Combo,
   type KidOption,
@@ -74,6 +77,43 @@ export interface PersonBreakdown {
   total: number;
 }
 
+export interface DetailedBreakdown {
+  fixedAdults: number;
+  fixedKids: number;
+  gopb: number;
+  fixedTotal: number;
+  openPlayOut: number;
+  openPlayIn: number;
+  eventsOut: number;
+  eventsIn: number;
+  courtOut: number;
+  courtIn: number;
+  usageTotal: number;
+  total: number;
+}
+
+export interface TierDriverSummary {
+  tier: Tier;
+  shortName: string;
+  combo: Combo;
+  breakdown: DetailedBreakdown;
+}
+
+export interface CapComparison {
+  capCombo: Combo;
+  capCost: number;
+  isRecTheCap: boolean;
+  recMean: number;
+  recMedian: number;
+  recP90: number;
+  gapMean: number;
+  gapMonthly: number;
+  pctOfCap: number;
+  p90PctOfCap: number;
+  probRecExceedsCap: number;
+  meanOverCapWhenExceeded: number;
+}
+
 export interface SensitivityRow {
   person: number;
   param: ParamKey;
@@ -114,6 +154,7 @@ const TIER_LABEL: Record<Tier, string> = {
 };
 
 const KID_ORDER: Record<KidOption, number> = {
+  freedomAddOn: 4,
   junior: 3,
   goldenAddOn: 2,
   eagleAddOn: 1,
@@ -124,6 +165,7 @@ const KID_LABEL: Record<KidOption, string> = {
   daily: 'Daily',
   eagleAddOn: 'Eagle add-on',
   goldenAddOn: 'Golden add-on',
+  freedomAddOn: 'Freedom add-on',
   junior: 'Junior',
 };
 
@@ -445,6 +487,242 @@ export function meanBreakdown(
     ],
     court: courtSum / N,
     total: totalSum / N,
+  };
+}
+
+/**
+ * Replays the deterministic seeded simulation for one combo to compute exact mean
+ * costs broken down by activity (Open Play, Club Events, Court Hours) and Indoor vs Outdoor.
+ */
+export function activityBreakdown(
+  combo: Combo,
+  input: HouseholdInput,
+  s: SimSettings,
+  cfg: PricingConfig,
+): DetailedBreakdown {
+  const L = cholesky(correlationMatrix(s));
+  if (!L) {
+    throw new Error('Correlation settings are inconsistent');
+  }
+  const samplers = buildSamplers(input);
+  const rng = mulberry32(s.seed);
+  const N = s.iterations;
+
+  const bookerTier = bookerTierFor(combo.adults);
+  const disc = (tier: Tier): number =>
+    tier === 'daily' && combo.gopbMember ? cfg.gopb.dailyDiscount : 0;
+  const personTiers: [Tier, Tier, Tier, Tier] = [
+    combo.adults.tiers[0],
+    combo.adults.tiers[1],
+    KID_RATE_TIER[combo.kids[0]],
+    KID_RATE_TIER[combo.kids[1]],
+  ];
+  const rb = cfg.rates[bookerTier];
+  const db = disc(bookerTier);
+  const crOutRate = Math.max(0, rb.crOut - db);
+  const crInRate = Math.max(0, rb.crIn - db);
+
+  let opOutSum = 0;
+  let opInSum = 0;
+  let evOutSum = 0;
+  let evInSum = 0;
+  let crOutSum = 0;
+  let crInSum = 0;
+
+  for (let iter = 0; iter < N; iter++) {
+    const year = sampleYear(samplers, L, rng, s.kidsOnlyWithParent);
+    let hOut = 0;
+    let hIn = 0;
+
+    for (let i = 0; i < 4; i++) {
+      const py = year[i]!;
+      const tier = personTiers[i]!;
+      const r = cfg.rates[tier];
+      const d = disc(tier);
+
+      const op = splitIndoor(py.openPlay, py.indoorPct);
+      const ev = splitIndoor(py.events, py.indoorPct);
+      const ct = splitIndoor(py.courtHours, py.indoorPct);
+
+      opOutSum += op.outside * r.opOut;
+      opInSum += op.inside * r.opIn;
+      evOutSum += ev.outside * Math.max(0, r.evOut - d);
+      evInSum += ev.inside * Math.max(0, r.evIn - d);
+      hOut += ct.outside;
+      hIn += ct.inside;
+    }
+
+    crOutSum += hOut * crOutRate;
+    crInSum += hIn * crInRate;
+  }
+
+  const fixedAdults = adultSetupFee(combo.adults, cfg);
+  const fixedKids = kidOptionFee(combo.kids[0], cfg) + kidOptionFee(combo.kids[1], cfg);
+  const gopb = combo.gopbPaid;
+  const fixedTotal = fixedAdults + fixedKids + gopb;
+
+  const openPlayOut = opOutSum / N;
+  const openPlayIn = opInSum / N;
+  const eventsOut = evOutSum / N;
+  const eventsIn = evInSum / N;
+  const courtOut = crOutSum / N;
+  const courtIn = crInSum / N;
+  const usageTotal = openPlayOut + openPlayIn + eventsOut + eventsIn + courtOut + courtIn;
+
+  return {
+    fixedAdults,
+    fixedKids,
+    gopb,
+    fixedTotal,
+    openPlayOut,
+    openPlayIn,
+    eventsOut,
+    eventsIn,
+    courtOut,
+    courtIn,
+    usageTotal,
+    total: fixedTotal + usageTotal,
+  };
+}
+
+/**
+ * Picks the lowest-mean simple matching plan for each of the 4 adult tiers
+ * (Daily, Couple Eagle, Couple Golden Eagle, Couple Freedom Eagle) and computes
+ * each tier's detailed activity cost breakdown.
+ */
+export function tierDriversComparison(
+  sim: SimResult,
+  input: HouseholdInput,
+  s: SimSettings,
+  cfg: PricingConfig,
+): TierDriverSummary[] {
+  const C = sim.combos.length;
+  const N = sim.iterations;
+  const simpleIndices: number[] = [];
+  for (let c = 0; c < C; c++) {
+    if (isSimpleCombo(sim.combos[c]!)) {
+      simpleIndices.push(c);
+    }
+  }
+
+  const tierMeta: Array<{ tier: Tier; shortName: string }> = [
+    { tier: 'daily', shortName: 'Daily (both)' },
+    { tier: 'eagle', shortName: 'Couple Eagle' },
+    { tier: 'golden', shortName: 'Couple Golden' },
+    { tier: 'freedom', shortName: 'Couple Freedom (Cap)' },
+  ];
+
+  const out: TierDriverSummary[] = [];
+
+  for (const { tier, shortName } of tierMeta) {
+    let bestCombo: Combo | null = null;
+    let bestMean = Infinity;
+
+    for (const c of simpleIndices) {
+      const combo = sim.combos[c]!;
+      if (combo.adults.tiers[0] !== tier) continue;
+      // For Freedom Cap, specifically prefer the all-you-can-play Freedom kid add-on if available.
+      if (
+        tier === 'freedom' &&
+        cfg.freedomAllowsFreedomAddOn &&
+        combo.kids[0] === 'freedomAddOn'
+      ) {
+        bestCombo = combo;
+        break;
+      }
+
+      let sum = 0;
+      for (let i = 0; i < N; i++) {
+        sum += sim.costs[i * C + c]!;
+      }
+      const mean = sum / N;
+      if (mean < bestMean) {
+        bestMean = mean;
+        bestCombo = combo;
+      }
+    }
+
+    if (bestCombo) {
+      out.push({
+        tier,
+        shortName,
+        combo: bestCombo,
+        breakdown: activityBreakdown(bestCombo, input, s, cfg),
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Compares the recommended plan against the All-You-Can-Play Cap
+ * (Couple Freedom Eagle + Freedom kid add-ons ×2, or best Couple Freedom if disabled).
+ */
+export function compareToAllYouCanPlayCap(
+  sim: SimResult,
+  recComboIndex: number,
+): CapComparison | null {
+  const C = sim.combos.length;
+  const N = sim.iterations;
+
+  let capIdx = sim.combos.findIndex(
+    (c) =>
+      c.adults.kind === 'couple' &&
+      c.adults.tiers[0] === 'freedom' &&
+      c.kids[0] === 'freedomAddOn' &&
+      c.kids[1] === 'freedomAddOn',
+  );
+  if (capIdx < 0) {
+    capIdx = sim.combos.findIndex(
+      (c) =>
+        c.adults.kind === 'couple' &&
+        c.adults.tiers[0] === 'freedom' &&
+        c.kids[0] === 'goldenAddOn' &&
+        c.kids[1] === 'goldenAddOn',
+    );
+  }
+  if (capIdx < 0) return null;
+
+  const capCombo = sim.combos[capIdx]!;
+  const recCosts = new Float64Array(N);
+  let recSum = 0;
+  let capSum = 0;
+  let exceedCount = 0;
+  let exceedSum = 0;
+
+  for (let i = 0; i < N; i++) {
+    const rc = sim.costs[i * C + recComboIndex]!;
+    const cc = sim.costs[i * C + capIdx]!;
+    recCosts[i] = rc;
+    recSum += rc;
+    capSum += cc;
+    if (rc > cc) {
+      exceedCount++;
+      exceedSum += rc - cc;
+    }
+  }
+
+  recCosts.sort();
+  const capCost = capSum / N;
+  const recMean = recSum / N;
+  const recMedian = percentile(recCosts, 0.5);
+  const recP90 = percentile(recCosts, 0.9);
+  const gapMean = capCost - recMean;
+
+  return {
+    capCombo,
+    capCost,
+    isRecTheCap: recComboIndex === capIdx,
+    recMean,
+    recMedian,
+    recP90,
+    gapMean,
+    gapMonthly: gapMean / 12,
+    pctOfCap: capCost > 0 ? recMean / capCost : 1,
+    p90PctOfCap: capCost > 0 ? recP90 / capCost : 1,
+    probRecExceedsCap: exceedCount / N,
+    meanOverCapWhenExceeded: exceedCount > 0 ? exceedSum / exceedCount : 0,
   };
 }
 

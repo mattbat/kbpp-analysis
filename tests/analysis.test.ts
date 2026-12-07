@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activityBreakdown,
   analyze,
   breakEvens,
   canonicalComboKey,
   canonicalComboLabel,
+  compareToAllYouCanPlayCap,
   filterSimResult,
   groupAnalysisByHousehold,
   histogram,
   meanBreakdown,
   percentile,
   sensitivity,
+  tierDriversComparison,
 } from '../src/analysis.ts';
 import { cloneInput, DEFAULT_INPUT, DEFAULT_SETTINGS } from '../src/defaults.ts';
 import { DEFAULT_PRICING, enumerateCombos, isSimpleCombo } from '../src/pricing.ts';
@@ -103,7 +106,7 @@ describe('analysis', () => {
     const s = { ...DEFAULT_SETTINGS, iterations: 400 };
     const fullSim = simulate(DEFAULT_INPUT, s, DEFAULT_PRICING);
     const simpleSim = filterSimResult(fullSim, isSimpleCombo);
-    expect(simpleSim.combos).toHaveLength(13);
+    expect(simpleSim.combos).toHaveLength(14);
 
     const simpleAnalysis = analyze(simpleSim);
     const winSum = simpleAnalysis.stats.reduce((acc, st) => acc + st.winShare, 0);
@@ -118,6 +121,40 @@ describe('analysis', () => {
       simpleOnly: true,
     });
     expect(sRows.length).toBeGreaterThan(0);
+  });
+
+  it('computes All-You-Can-Play Cap comparison and detailed activity price drivers', () => {
+    const s = { ...DEFAULT_SETTINGS, iterations: 500 };
+    const sim = simulate(DEFAULT_INPUT, s, DEFAULT_PRICING);
+    const simpleSim = filterSimResult(sim, isSimpleCombo);
+    const simpleAnalysis = analyze(simpleSim);
+
+    const cap = compareToAllYouCanPlayCap(simpleSim, simpleAnalysis.recommendedIndex)!;
+    expect(cap).not.toBeNull();
+    expect(cap.capCost).toBe(2045);
+    expect(cap.capCombo.id).toBe('couple-freedom|k1-freedomAddOn|k2-freedomAddOn|gopb-0');
+    expect(cap.gapMean).toBeCloseTo(cap.capCost - cap.recMean, 6);
+    expect(cap.probRecExceedsCap).toBeGreaterThanOrEqual(0);
+    expect(cap.probRecExceedsCap).toBeLessThanOrEqual(1);
+
+    const recCombo = simpleSim.combos[simpleAnalysis.recommendedIndex]!;
+    const bd = activityBreakdown(recCombo, DEFAULT_INPUT, s, DEFAULT_PRICING);
+    expect(bd.total).toBeCloseTo(simpleAnalysis.stats[0]!.mean, 2);
+    expect(
+      bd.fixedTotal +
+        bd.openPlayOut +
+        bd.openPlayIn +
+        bd.eventsOut +
+        bd.eventsIn +
+        bd.courtOut +
+        bd.courtIn,
+    ).toBeCloseTo(bd.total, 6);
+
+    const tiers = tierDriversComparison(sim, DEFAULT_INPUT, s, DEFAULT_PRICING);
+    expect(tiers.map((t) => t.tier)).toEqual(['daily', 'eagle', 'golden', 'freedom']);
+    const freedomTier = tiers.find((t) => t.tier === 'freedom')!;
+    expect(freedomTier.breakdown.usageTotal).toBe(0);
+    expect(freedomTier.breakdown.total).toBe(2045);
   });
 
   it('histogram counts sum to N', () => {

@@ -349,6 +349,111 @@ a {
   color: var(--accent);
 }
 
+/* All-You-Can-Play Cap Card */
+.cap-card {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.1) 0%, var(--panel) 65%);
+}
+
+.cap-card.cap-close {
+  border-color: rgba(200, 240, 40, 0.55);
+  background: linear-gradient(135deg, rgba(200, 240, 40, 0.12) 0%, var(--panel) 65%);
+}
+
+.cap-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.cap-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+  margin-bottom: 0.15rem;
+}
+
+.cap-badge {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #081220;
+  background: var(--accent);
+  border-radius: 999px;
+  padding: 0.22rem 0.65rem;
+  white-space: nowrap;
+}
+
+.cap-headline {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+}
+
+.cap-meter-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.cap-meter-labels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.cap-meter-labels strong {
+  color: var(--text);
+}
+
+.cap-meter-track {
+  position: relative;
+  height: 14px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: visible;
+}
+
+.cap-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent2) 0%, var(--accent) 100%);
+}
+
+.cap-meter-p90 {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: #f59e0b;
+  border-radius: 2px;
+}
+
+.cap-meter-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.driver-headline {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
 .person-name-input:focus {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

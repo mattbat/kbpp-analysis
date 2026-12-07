@@ -27,6 +27,16 @@ test.describe('KBPP Membership Analyzer E2E', () => {
     await expect(recCard).toContainText('%');
     await expect(page.getByTestId('btn-view-simple')).toHaveAttribute('aria-pressed', 'true');
 
+    // All-You-Can-Play Cap card and Price Drivers section
+    const capCard = page.getByTestId('cap-card');
+    await expect(capCard).toBeVisible();
+    await expect(capCard).toContainText('Freedom add-on');
+    await expect(capCard).toContainText('$2,045');
+
+    const driversSection = page.getByTestId('price-drivers');
+    await expect(driversSection).toBeVisible();
+    await expect(page.getByTestId('chart-drivers')).toBeVisible();
+
     await expect(page.getByTestId('chart-wins')).toBeVisible();
     await expect(page.getByTestId('chart-hist')).toBeVisible();
 

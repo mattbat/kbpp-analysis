@@ -1,22 +1,29 @@
 import {
+  activityBreakdown,
   analyze,
   breakEvens,
   canonicalComboLabel,
+  compareToAllYouCanPlayCap,
   filterSimResult,
   groupAnalysisByHousehold,
   meanBreakdown,
   sensitivity,
+  tierDriversComparison,
   type Analysis,
   type BreakEvenRow,
+  type CapComparison,
+  type DetailedBreakdown,
   type HouseholdAnalysis,
   type PersonBreakdown,
   type SensitivityRow,
+  type TierDriverSummary,
 } from '../analysis.ts';
 import { pertParams } from '../pert.ts';
 import { isSimpleCombo, TIERS, type PricingConfig, type Tier } from '../pricing.ts';
 import { correlationMatrix } from '../random.ts';
 import { PARAMS, type HouseholdInput, type SimResult, type SimSettings } from '../simulate.ts';
 import {
+  renderDriversChart,
   renderHistogramChart,
   renderTornadoChart,
   renderWinShareChart,
@@ -221,6 +228,191 @@ function renderRecommendationCard(
       ${
         altNotes.length > 0
           ? `<div class="rec-alt-note">${altNotes.join('<br />')}</div>`
+          : ''
+      }
+    </section>
+  `;
+}
+
+function renderCapComparisonCard(
+  cap: CapComparison | null,
+  recommendedLabel: string,
+  cfg: PricingConfig,
+): string {
+  if (!cap) return '';
+
+  const fillPct = Math.min(100, Math.max(0, cap.pctOfCap * 100));
+  const p90Pos = Math.min(100, Math.max(0, cap.p90PctOfCap * 100));
+  const isClose = !cap.isRecTheCap && (cap.gapMean <= 225 || cap.probRecExceedsCap >= 0.2);
+
+  let headlineHtml: string;
+  if (cap.isRecTheCap) {
+    headlineHtml = `<strong>You're already at the All-You-Can-Play Cap (${fmtMoney(cap.capCost)}/yr).</strong> Both adults and both kids have unlimited open play, court reservations, and regular club events with $0 usage fees.`;
+  } else if (cap.gapMean <= 0) {
+    headlineHtml = `<strong>Your recommended plan actually averages ${fmtMoney(-cap.gapMean)}/yr MORE than the ${fmtMoney(cap.capCost)} cap!</strong> Upgrading to ${escapeHtml(cap.capCombo.label)} lowers expected cost and removes all usage fees.`;
+  } else if (isClose) {
+    headlineHtml = `<strong>Close to the cap:</strong> You're only <strong>${fmtMoney(cap.gapMean)}/yr (${fmtMoney(cap.gapMonthly)}/mo)</strong> below the all-you-can-play cap — and in <strong>${fmtPct(cap.probRecExceedsCap)}</strong> of simulated years, ${escapeHtml(recommendedLabel)} ends up costing more than the cap.`;
+  } else {
+    headlineHtml = `Your recommended plan averages <strong>${fmtMoney(cap.gapMean)}/yr (${fmtMoney(cap.gapMonthly)}/mo)</strong> below the ${fmtMoney(cap.capCost)} all-you-can-play cap, exceeding the cap in <strong>${fmtPct(cap.probRecExceedsCap)}</strong> of simulated years.`;
+  }
+
+  const overNote =
+    !cap.isRecTheCap && cap.probRecExceedsCap > 0
+      ? `In the ${fmtPct(cap.probRecExceedsCap)} of heavy-play years where your recommended plan crosses the cap, it averages ${fmtMoney(cap.meanOverCapWhenExceeded)} over the cap (P90 = ${fmtMoney(cap.recP90)}).`
+      : '';
+
+  const assumptionNote = cfg.freedomAllowsFreedomAddOn
+    ? `Assumes Freedom Eagle kid add-ons at ${fmtMoney(cfg.kidFee.freedomAddOn)}/kid ($0 usage, editable in Advanced pricing).`
+    : `Freedom kid add-ons are disabled in Advanced pricing; cap uses Golden kid add-ons.`;
+
+  return `
+    <section class="panel cap-card${isClose ? ' cap-close' : ''}" data-testid="cap-card">
+      <div class="cap-header">
+        <div>
+          <div class="cap-eyebrow">All-You-Can-Play Cap</div>
+          <h2 style="margin: 0;">${escapeHtml(cap.capCombo.label)} — ${fmtMoney(cap.capCost)}/yr flat</h2>
+        </div>
+        ${isClose ? `<span class="cap-badge">Close to cap</span>` : ''}
+      </div>
+      <p class="cap-headline">${headlineHtml}</p>
+
+      <div class="cap-meter-wrap" aria-label="Recommended cost as percentage of all-you-can-play cap">
+        <div class="cap-meter-labels">
+          <span>Recommended mean: <strong>${fmtMoney(cap.recMean)}</strong> (${fmtPct(cap.pctOfCap)} of cap)</span>
+          <span>Cap: <strong>${fmtMoney(cap.capCost)}</strong></span>
+        </div>
+        <div class="cap-meter-track">
+          <div class="cap-meter-fill" style="width: ${fillPct.toFixed(1)}%;"></div>
+          ${
+            !cap.isRecTheCap
+              ? `<div class="cap-meter-p90" style="left: ${p90Pos.toFixed(1)}%;" title="P90 heavy-play year: ${fmtMoney(cap.recP90)}"></div>`
+              : ''
+          }
+        </div>
+        ${
+          !cap.isRecTheCap
+            ? `<div class="cap-meter-legend"><span>Bar = expected cost</span><span>Vertical marker = P90 heavy-play year (${fmtMoney(cap.recP90)})</span></div>`
+            : ''
+        }
+      </div>
+
+      ${overNote ? `<p class="section-desc" style="margin: 0.55rem 0 0;">${escapeHtml(overNote)}</p>` : ''}
+      <p class="section-desc" style="margin: 0.35rem 0 0;">${escapeHtml(assumptionNote)}</p>
+    </section>
+  `;
+}
+
+function renderPriceDriversSection(
+  recommendedLabel: string,
+  recDetailed: DetailedBreakdown,
+  tiers: TierDriverSummary[],
+): string {
+  // If recommended plan has $0 variable cost (e.g. Freedom Cap), analyze Couple Golden Eagle as the reference for what drove the upgrade.
+  const goldenTier = tiers.find((t) => t.tier === 'golden');
+  const inspectBreakdown =
+    recDetailed.usageTotal > 0.01 ? recDetailed : (goldenTier?.breakdown ?? recDetailed);
+  const inspectName =
+    recDetailed.usageTotal > 0.01
+      ? recommendedLabel
+      : (goldenTier?.combo.label ?? recommendedLabel);
+
+  const buckets = [
+    { label: 'Indoor open play', amount: inspectBreakdown.openPlayIn, category: 'Open play' },
+    { label: 'Outdoor open play', amount: inspectBreakdown.openPlayOut, category: 'Open play' },
+    { label: 'Indoor court hours', amount: inspectBreakdown.courtIn, category: 'Court hours' },
+    { label: 'Outdoor court hours', amount: inspectBreakdown.courtOut, category: 'Court hours' },
+    { label: 'Indoor club events', amount: inspectBreakdown.eventsIn, category: 'Club events' },
+    { label: 'Outdoor club events', amount: inspectBreakdown.eventsOut, category: 'Club events' },
+  ].sort((a, b) => b.amount - a.amount);
+
+  const groupedTotals = [
+    {
+      name: 'Open play (in + out)',
+      amount: inspectBreakdown.openPlayIn + inspectBreakdown.openPlayOut,
+    },
+    {
+      name: 'Court hours (in + out)',
+      amount: inspectBreakdown.courtIn + inspectBreakdown.courtOut,
+    },
+    {
+      name: 'Club events (in + out)',
+      amount: inspectBreakdown.eventsIn + inspectBreakdown.eventsOut,
+    },
+  ].sort((a, b) => b.amount - a.amount);
+
+  const topCat = groupedTotals[0]!;
+  const secondCat = groupedTotals[1]!;
+  const topBucket = buckets[0]!;
+
+  let driverSummary: string;
+  if (inspectBreakdown.usageTotal <= 0.01) {
+    driverSummary = `All variable usage costs are $0 under this setup — total cost is 100% fixed membership fees (${fmtMoney(inspectBreakdown.fixedTotal)}/yr).`;
+  } else {
+    const topCatPct = fmtPct(topCat.amount / inspectBreakdown.usageTotal);
+    const secondCatPct = fmtPct(secondCat.amount / inspectBreakdown.usageTotal);
+    const prefix =
+      recDetailed.usageTotal <= 0.01
+        ? `Your recommended plan has $0 variable usage fees. Comparing against <strong>${escapeHtml(inspectName)}</strong> (the tier below Freedom), `
+        : `On <strong>${escapeHtml(inspectName)}</strong>, `;
+    driverSummary =
+      `${prefix}variable per-use fees average <strong>${fmtMoney(inspectBreakdown.usageTotal)}/yr</strong> (${fmtPct(inspectBreakdown.usageTotal / inspectBreakdown.total)} of total cost). ` +
+      `Your #1 variable cost driver is <strong>${escapeHtml(topCat.name)}</strong> at <strong>${fmtMoney(topCat.amount)}/yr</strong> (${topCatPct} of variable fees; largest single bucket: ${escapeHtml(topBucket.label)} at ${fmtMoney(topBucket.amount)}), ` +
+      `followed by <strong>${escapeHtml(secondCat.name)}</strong> at <strong>${fmtMoney(secondCat.amount)}/yr</strong> (${secondCatPct}).`;
+  }
+
+  const rowsHtml = buckets
+    .filter((b) => b.amount > 0.01)
+    .map((b, idx) => {
+      const varShare = inspectBreakdown.usageTotal > 0 ? b.amount / inspectBreakdown.usageTotal : 0;
+      const totShare = inspectBreakdown.total > 0 ? b.amount / inspectBreakdown.total : 0;
+      return `
+        <tr${idx === 0 ? ' class="rec-row"' : ''}>
+          <td>${escapeHtml(b.label)}</td>
+          <td${idx === 0 ? ' class="best-cell"' : ''}>${fmtMoney(b.amount)}</td>
+          <td>${fmtPct(varShare)}</td>
+          <td>${fmtPct(totShare)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  return `
+    <section class="panel" data-testid="price-drivers">
+      <h2>What's driving your cost?</h2>
+      <p class="driver-headline">${driverSummary}</p>
+
+      <p class="section-desc" style="margin-bottom: 0.45rem;">
+        Mean annual cost by component across the 4 matching household tiers (hover or tap bars for exact dollars):
+      </p>
+      <div class="chart-box" style="height: 230px;">
+        <canvas data-testid="chart-drivers" aria-label="Price drivers by tier chart"></canvas>
+      </div>
+
+      ${
+        rowsHtml
+          ? `
+        <div class="table-wrap" style="margin-top: 0.85rem;">
+          <table class="data-table" data-testid="tbl-drivers">
+            <thead>
+              <tr>
+                <th>Variable driver (${escapeHtml(inspectName.split(' · ')[0] ?? 'Plan')})</th>
+                <th>Mean $/yr</th>
+                <th>% of variable</th>
+                <th>% of total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+              <tr class="total-row">
+                <td>Total variable usage fees</td>
+                <td>${fmtMoney(inspectBreakdown.usageTotal)}</td>
+                <td>100.0%</td>
+                <td>${fmtPct(inspectBreakdown.total > 0 ? inspectBreakdown.usageTotal / inspectBreakdown.total : 0)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      `
           : ''
       }
     </section>
@@ -593,7 +785,7 @@ function renderShowYourWork(
             </table>
           </div>
           <p class="section-desc" style="margin-top: 0.45rem;">
-            Kid fees: Daily $0 · Eagle add-on ${fmtMoney(cfg.kidFee.eagleAddOn)} · Golden add-on ${fmtMoney(cfg.kidFee.goldenAddOn)} · Junior ${fmtMoney(cfg.kidFee.junior)}.
+            Kid fees: Daily $0 · Eagle add-on ${fmtMoney(cfg.kidFee.eagleAddOn)} · Golden add-on ${fmtMoney(cfg.kidFee.goldenAddOn)} · Freedom add-on ${fmtMoney(cfg.kidFee.freedomAddOn)} · Junior ${fmtMoney(cfg.kidFee.junior)}.
             Matching plans (Simple view): <strong>${simpleCount}</strong> · Full enumerated combos: <strong>${totalCombos}</strong> (${totalGroups} household groups).
           </p>
         </div>
@@ -711,6 +903,9 @@ export function renderResults(
 
   const repCombo = activeSim.combos[recommended.repIndex]!;
   const breakdown = meanBreakdown(repCombo, input, settings, cfg);
+  const recDetailed = activityBreakdown(repCombo, input, settings, cfg);
+  const tierDrivers = tierDriversComparison(sim, input, settings, cfg);
+  const capComparison = compareToAllYouCanPlayCap(activeSim, recommended.repIndex);
   const beRows = breakEvens(cfg);
 
   root.innerHTML = `
@@ -727,6 +922,10 @@ export function renderResults(
         lowestRegret,
         activeAnalysis.optimal.mean,
       )}
+
+      ${renderCapComparisonCard(capComparison, recommended.label, cfg)}
+
+      ${renderPriceDriversSection(recommended.label, recDetailed, tierDrivers)}
 
       <section class="panel">
         <h2>Win share by ${viewMode === 'simple' ? 'matching plan' : viewMode === 'household' ? 'household plan' : 'combination'}</h2>
@@ -794,8 +993,10 @@ export function renderResults(
     repIndex: r.repIndex,
   }));
 
+  const driversCanvas = root.querySelector<HTMLCanvasElement>('[data-testid="chart-drivers"]');
   const winsCanvas = root.querySelector<HTMLCanvasElement>('[data-testid="chart-wins"]');
   const histCanvas = root.querySelector<HTMLCanvasElement>('[data-testid="chart-hist"]');
+  if (driversCanvas) renderDriversChart(driversCanvas, tierDrivers);
   if (winsCanvas) renderWinShareChart(winsCanvas, chartRows);
   if (histCanvas) renderHistogramChart(histCanvas, activeSim, chartRows);
 

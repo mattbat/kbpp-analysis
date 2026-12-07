@@ -11,7 +11,7 @@ import {
   PointElement,
   Tooltip,
 } from 'chart.js';
-import { histogram, type SensitivityRow } from '../analysis.ts';
+import { histogram, type SensitivityRow, type TierDriverSummary } from '../analysis.ts';
 import type { SimResult } from '../simulate.ts';
 import { fmtMoney, fmtPct } from './format.ts';
 
@@ -301,4 +301,96 @@ export function renderTornadoChart(
   });
 
   activeCharts.set('tornado', chart);
+}
+
+export function renderDriversChart(
+  canvas: HTMLCanvasElement,
+  tiers: TierDriverSummary[],
+): void {
+  destroyChart('drivers');
+
+  const labels = tiers.map((t) => t.shortName);
+  const fixedData = tiers.map((t) => Math.round(t.breakdown.fixedTotal));
+  const openPlayData = tiers.map((t) =>
+    Math.round(t.breakdown.openPlayOut + t.breakdown.openPlayIn),
+  );
+  const courtData = tiers.map((t) => Math.round(t.breakdown.courtOut + t.breakdown.courtIn));
+  const eventsData = tiers.map((t) => Math.round(t.breakdown.eventsOut + t.breakdown.eventsIn));
+
+  const chart = new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Fixed fees + GOPB',
+          data: fixedData,
+          backgroundColor: '#475569',
+          borderRadius: 3,
+        },
+        {
+          label: 'Open play',
+          data: openPlayData,
+          backgroundColor: '#c8f028',
+          borderRadius: 3,
+        },
+        {
+          label: 'Court hours',
+          data: courtData,
+          backgroundColor: '#38bdf8',
+          borderRadius: 3,
+        },
+        {
+          label: 'Club events',
+          data: eventsData,
+          backgroundColor: '#f59e0b',
+          borderRadius: 3,
+        },
+      ],
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: { color: '#e8eef7', boxWidth: 12, font: { size: 11 } },
+        },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => {
+              const tier = tiers[ctx.dataIndex];
+              const val = ctx.parsed.x ?? 0;
+              const pct = tier && tier.breakdown.total > 0 ? (val / tier.breakdown.total) * 100 : 0;
+              return `${ctx.dataset.label}: ${fmtMoney(val)} (${pct.toFixed(0)}%)`;
+            },
+            footer: (items) => {
+              const idx = items[0]?.dataIndex;
+              if (idx === undefined || !tiers[idx]) return '';
+              return `Mean total: ${fmtMoney(tiers[idx]!.breakdown.total)}/yr`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          stacked: true,
+          beginAtZero: true,
+          grid: { color: 'rgba(138, 155, 180, 0.16)' },
+          ticks: {
+            color: '#8a9bb4',
+            callback: (v) => fmtMoney(Number(v)),
+          },
+        },
+        y: {
+          stacked: true,
+          grid: { display: false },
+          ticks: { color: '#e8eef7', font: { size: 11 } },
+        },
+      },
+    },
+  });
+
+  activeCharts.set('drivers', chart);
 }

@@ -25,6 +25,7 @@ export interface PricingConfig {
   kidFee: {
     eagleAddOn: number;
     goldenAddOn: number;
+    freedomAddOn: number;
     junior: number;
   };
   gopb: {
@@ -34,6 +35,7 @@ export interface PricingConfig {
     coveredRule: 'allPaidAdults' | 'anyPaidAdult';
   };
   freedomAllowsGoldenAddOn: boolean;
+  freedomAllowsFreedomAddOn: boolean;
 }
 
 export const DEFAULT_PRICING: PricingConfig = {
@@ -57,6 +59,7 @@ export const DEFAULT_PRICING: PricingConfig = {
   kidFee: {
     eagleAddOn: 50,
     goldenAddOn: 100,
+    freedomAddOn: 100,
     junior: 300,
   },
   gopb: {
@@ -66,13 +69,15 @@ export const DEFAULT_PRICING: PricingConfig = {
     coveredRule: 'allPaidAdults',
   },
   freedomAllowsGoldenAddOn: true,
+  freedomAllowsFreedomAddOn: true,
 };
 
-export type KidOption = 'daily' | 'eagleAddOn' | 'goldenAddOn' | 'junior';
+export type KidOption = 'daily' | 'eagleAddOn' | 'goldenAddOn' | 'freedomAddOn' | 'junior';
 export const KID_RATE_TIER: Record<KidOption, Tier> = {
   daily: 'daily',
   eagleAddOn: 'eagle',
   goldenAddOn: 'golden',
+  freedomAddOn: 'freedom',
   junior: 'golden',
 };
 
@@ -119,6 +124,7 @@ const KID_LABEL: Record<KidOption, string> = {
   daily: 'Daily',
   eagleAddOn: 'Eagle add-on',
   goldenAddOn: 'Golden add-on',
+  freedomAddOn: 'Freedom add-on',
   junior: 'Junior',
 };
 
@@ -135,6 +141,7 @@ export function clonePricing(cfg: PricingConfig): PricingConfig {
     kidFee: { ...cfg.kidFee },
     gopb: { ...cfg.gopb },
     freedomAllowsGoldenAddOn: cfg.freedomAllowsGoldenAddOn,
+    freedomAllowsFreedomAddOn: cfg.freedomAllowsFreedomAddOn,
   };
 }
 
@@ -165,6 +172,12 @@ export function eligibleKidOptions(adults: AdultSetup, cfg: PricingConfig): KidO
 
   const hasGolden = a1 === 'golden' || a2 === 'golden';
   const hasFreedom = a1 === 'freedom' || a2 === 'freedom';
+
+  // List freedomAddOn before goldenAddOn so at equal cost/fixedCost, Freedom add-on wins ties.
+  if (cfg.freedomAllowsFreedomAddOn && hasFreedom) {
+    opts.push('freedomAddOn');
+  }
+
   if (hasGolden || (cfg.freedomAllowsGoldenAddOn && hasFreedom)) {
     opts.push('goldenAddOn');
   }
@@ -181,6 +194,8 @@ export function kidOptionFee(opt: KidOption, cfg: PricingConfig): number {
       return cfg.kidFee.eagleAddOn;
     case 'goldenAddOn':
       return cfg.kidFee.goldenAddOn;
+    case 'freedomAddOn':
+      return cfg.kidFee.freedomAddOn;
     case 'junior':
       return cfg.kidFee.junior;
   }

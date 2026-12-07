@@ -10,18 +10,113 @@ import {
 import type { HouseholdInput, PersonInput, SimSettings } from '../simulate.ts';
 
 export const STORAGE_KEY = 'kbpp-analysis:v1';
+export const SAVES_STORAGE_KEY = 'kbpp-analysis:saves:v1';
+
+export interface InputMode {
+  adultsTogether: boolean;
+  kidsTogether: boolean;
+}
+
+export type ViewMode = 'household' | 'detailed';
 
 export interface AppState {
   input: HouseholdInput;
   settings: SimSettings;
   pricing: PricingConfig;
+  inputMode: InputMode;
+  viewMode: ViewMode;
+}
+
+export interface SavedScenario {
+  id: string;
+  name: string;
+  savedAt: string; // ISO timestamp
+  state: AppState;
+}
+
+function rangesEqual(a: Range, b: Range): boolean {
+  return a.min === b.min && a.mode === b.mode && a.max === b.max;
+}
+
+function cloneRange(r: Range): Range {
+  return { min: r.min, mode: r.mode, max: r.max };
+}
+
+/**
+ * Normalizes a HouseholdInput so that when adultsTogether or kidsTogether is true,
+ * the second person mirrors the first person's per-person rates (openPlay, events, indoorPct)
+ * and keeps courtHours at 0/0/0 (since court hours are entered as the combined group total).
+ */
+export function syncGroupedInput(input: HouseholdInput, mode: InputMode): HouseholdInput {
+  const next = cloneInput(input);
+  if (mode.adultsTogether) {
+    next[1].openPlay = cloneRange(next[0].openPlay);
+    next[1].events = cloneRange(next[0].events);
+    next[1].indoorPct = cloneRange(next[0].indoorPct);
+    next[1].courtHours = { min: 0, mode: 0, max: 0 };
+  }
+  if (mode.kidsTogether) {
+    next[3].openPlay = cloneRange(next[2].openPlay);
+    next[3].events = cloneRange(next[2].events);
+    next[3].indoorPct = cloneRange(next[2].indoorPct);
+    next[3].courtHours = { min: 0, mode: 0, max: 0 };
+  }
+  return next;
+}
+
+/**
+ * Combines A1+A2 (or K1+K2) court hours when switching from Separate -> Together
+ * so no court hours are lost when collapsing two cards into one.
+ */
+export function mergePairForTogether(
+  first: PersonInput,
+  second: PersonInput,
+): [PersonInput, PersonInput] {
+  const mergedFirst: PersonInput = {
+    name: first.name,
+    openPlay: cloneRange(first.openPlay),
+    events: cloneRange(first.events),
+    courtHours: {
+      min: first.courtHours.min + second.courtHours.min,
+      mode: first.courtHours.mode + second.courtHours.mode,
+      max: first.courtHours.max + second.courtHours.max,
+    },
+    indoorPct: cloneRange(first.indoorPct),
+  };
+  const mergedSecond: PersonInput = {
+    name: second.name,
+    openPlay: cloneRange(first.openPlay),
+    events: cloneRange(first.events),
+    courtHours: { min: 0, mode: 0, max: 0 },
+    indoorPct: cloneRange(first.indoorPct),
+  };
+  return [mergedFirst, mergedSecond];
 }
 
 export function defaultState(): AppState {
+  const baseInput = cloneInput(DEFAULT_INPUT);
+  // Default to grouped adult & kid inputs with combined couple court hours (15+10=25, 0+0=0, 50+40=90).
+  const [a1, a2] = mergePairForTogether(baseInput[0], baseInput[1]);
+  const [k1, k2] = mergePairForTogether(baseInput[2], baseInput[3]);
   return {
-    input: cloneInput(DEFAULT_INPUT),
+    input: [a1, a2, k1, k2],
     settings: cloneSettings(DEFAULT_SETTINGS),
     pricing: clonePricing(DEFAULT_PRICING),
+    inputMode: {
+      adultsTogether: true,
+      kidsTogether: true,
+    },
+    viewMode: 'household',
+  };
+}
+
+export function cloneAppState(state: AppState): AppState {
+  return {
+    input: cloneInput(state.input),
+    settings: cloneSettings(state.settings),
+    pricing: clonePricing(state.pricing),
+    inputMode: { ...state.inputMode },
+    viewMode: state.viewMode,
   };
 }
 
@@ -191,6 +286,17 @@ function parseSettings(raw: unknown): SimSettings | null {
   };
 }
 
+function inferTogether(a: PersonInput, b: PersonInput): boolean {
+  return (
+    rangesEqual(a.openPlay, b.openPlay) &&
+    rangesEqual(a.events, b.events) &&
+    rangesEqual(a.indoorPct, b.indoorPct) &&
+    b.courtHours.min === 0 &&
+    b.courtHours.mode === 0 &&
+    b.courtHours.max === 0
+  );
+}
+
 export function validateState(raw: unknown): AppState | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -207,10 +313,35 @@ export function validateState(raw: unknown): AppState | null {
   const pricing = parsePricing(obj.pricing);
   if (!settings || !pricing) return null;
 
+  // Backwards-compatible parsing for inputMode and viewMode (legacy v1 states lack these).
+  let inputMode: InputMode;
+  if (obj.inputMode && typeof obj.inputMode === 'object') {
+    const im = obj.inputMode as Record<string, unknown>;
+    if (typeof im.adultsTogether !== 'boolean' || typeof im.kidsTogether !== 'boolean') {
+      return null;
+    }
+    inputMode = { adultsTogether: im.adultsTogether, kidsTogether: im.kidsTogether };
+  } else {
+    inputMode = {
+      adultsTogether: inferTogether(p0, p1),
+      kidsTogether: inferTogether(p2, p3),
+    };
+  }
+
+  let viewMode: ViewMode = 'household';
+  if (obj.viewMode !== undefined) {
+    if (obj.viewMode !== 'household' && obj.viewMode !== 'detailed') return null;
+    viewMode = obj.viewMode;
+  }
+
+  const input = syncGroupedInput([p0, p1, p2, p3], inputMode);
+
   return {
-    input: [p0, p1, p2, p3],
+    input,
     settings,
     pricing,
+    inputMode,
+    viewMode,
   };
 }
 
@@ -287,5 +418,111 @@ export function saveState(state: AppState, storage?: Pick<Storage, 'setItem'>): 
     storage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore quota/storage errors.
+  }
+}
+
+/** Named saved scenarios in localStorage. */
+export function loadSavedScenarios(storage?: Pick<Storage, 'getItem'>): SavedScenario[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(SAVES_STORAGE_KEY);
+    if (!raw) return [];
+    const arr: unknown = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    const out: SavedScenario[] = [];
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      if (typeof obj.id !== 'string' || typeof obj.name !== 'string' || typeof obj.savedAt !== 'string') {
+        continue;
+      }
+      const validState = validateState(obj.state);
+      if (!validState) continue;
+      out.push({
+        id: obj.id,
+        name: obj.name,
+        savedAt: obj.savedAt,
+        state: validState,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function persistSavedScenarios(
+  scenarios: SavedScenario[],
+  storage?: Pick<Storage, 'setItem'>,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(SAVES_STORAGE_KEY, JSON.stringify(scenarios));
+  } catch {
+    // Ignore quota/storage errors.
+  }
+}
+
+export function upsertSavedScenario(
+  scenarios: SavedScenario[],
+  name: string,
+  state: AppState,
+): SavedScenario[] {
+  const trimmed = name.trim();
+  if (!trimmed) return scenarios;
+  const now = new Date().toISOString();
+  const existingIdx = scenarios.findIndex(
+    (s) => s.name.toLowerCase() === trimmed.toLowerCase(),
+  );
+  const entry: SavedScenario = {
+    id:
+      existingIdx >= 0
+        ? scenarios[existingIdx]!.id
+        : `sc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: trimmed,
+    savedAt: now,
+    state: cloneAppState(state),
+  };
+
+  const next = scenarios.filter((_, idx) => idx !== existingIdx);
+  return [entry, ...next];
+}
+
+export function deleteSavedScenario(scenarios: SavedScenario[], id: string): SavedScenario[] {
+  return scenarios.filter((s) => s.id !== id);
+}
+
+export function serializeScenarioFile(state: AppState, name?: string): string {
+  return JSON.stringify(
+    {
+      version: 1,
+      name: name?.trim() || 'KBPP Scenario',
+      exportedAt: new Date().toISOString(),
+      state,
+    },
+    null,
+    2,
+  );
+}
+
+export function parseScenarioFile(text: string): { state: AppState; name?: string } | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const obj = parsed as Record<string, unknown>;
+    // Accept either wrapped export format { version, name, state } or raw AppState JSON
+    if (obj.state !== undefined) {
+      const valid = validateState(obj.state);
+      if (!valid) return null;
+      return {
+        state: valid,
+        name: typeof obj.name === 'string' ? obj.name : undefined,
+      };
+    }
+    const direct = validateState(parsed);
+    if (!direct) return null;
+    return { state: direct };
+  } catch {
+    return null;
   }
 }

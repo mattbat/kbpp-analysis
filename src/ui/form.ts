@@ -1,22 +1,21 @@
-import { clonePricing, DEFAULT_PRICING, PAID_TIERS, TIERS, type Tier, type UsageRates } from '../pricing.ts';
+import {
+  clonePricing,
+  DEFAULT_PRICING,
+  PAID_TIERS,
+  TIERS,
+  type Tier,
+  type UsageRates,
+} from '../pricing.ts';
 import { cholesky, correlationMatrix } from '../random.ts';
 import { PARAMS, type ParamKey } from '../simulate.ts';
 import { escapeHtml } from './format.ts';
-import { defaultState, type AppState } from './state.ts';
-
-const PARAM_META: Record<
-  ParamKey,
-  { label: string; isCount: boolean; helper?: string; maxCap?: number }
-> = {
-  openPlay: { label: 'Open play sessions / yr', isCount: true },
-  events: { label: 'Club events / yr', isCount: true },
-  courtHours: {
-    label: 'Court hours booked / yr',
-    isCount: true,
-    helper: 'Court time is booked by the top-tier adult. Count each court booking once for the household.',
-  },
-  indoorPct: { label: '% indoor play', isCount: false, maxCap: 100 },
-};
+import {
+  defaultState,
+  mergePairForTogether,
+  syncGroupedInput,
+  type AppState,
+  type SavedScenario,
+} from './state.ts';
 
 const TIER_NAMES: Record<Tier, string> = {
   daily: 'Daily',
@@ -39,6 +38,11 @@ export interface FormCallbacks {
   onRun: () => void;
   onReset: () => void;
   onShare: () => void;
+  onSaveScenario: (name: string) => void;
+  onLoadScenario: (id: string) => void;
+  onDeleteScenario: (id: string) => void;
+  onExportJson: (name: string) => void;
+  onImportJson: (text: string) => void;
 }
 
 export interface FormController {
@@ -46,28 +50,201 @@ export interface FormController {
   validateAll: () => boolean;
   setRunning: (running: boolean) => void;
   showShareMessage: (msg: string) => void;
+  showSaveStatus: (msg: string, isError?: boolean) => void;
   showCorrelationError: (msg: string | null) => void;
+}
+
+function getParamMeta(
+  param: ParamKey,
+  groupMode: 'individual' | 'adultsTogether' | 'kidsTogether',
+): { label: string; isCount: boolean; helper?: string; maxCap?: number } {
+  if (param === 'openPlay') {
+    const suffix =
+      groupMode === 'adultsTogether'
+        ? ' (per adult)'
+        : groupMode === 'kidsTogether'
+          ? ' (per kid)'
+          : '';
+    return { label: `Open play sessions / yr${suffix}`, isCount: true };
+  }
+  if (param === 'events') {
+    const suffix =
+      groupMode === 'adultsTogether'
+        ? ' (per adult)'
+        : groupMode === 'kidsTogether'
+          ? ' (per kid)'
+          : '';
+    return { label: `Club events / yr${suffix}`, isCount: true };
+  }
+  if (param === 'courtHours') {
+    if (groupMode === 'adultsTogether') {
+      return {
+        label: 'Court hours booked / yr (couple total)',
+        isCount: true,
+        helper:
+          'Count each court booking once for the couple (not per person). Priced at the top-tier adult rate.',
+      };
+    }
+    if (groupMode === 'kidsTogether') {
+      return {
+        label: 'Court hours booked / yr (kids total)',
+        isCount: true,
+        helper:
+          'Only count court hours booked separately from the parents. Priced at the top-tier adult rate.',
+      };
+    }
+    return {
+      label: 'Court hours booked / yr',
+      isCount: true,
+      helper:
+        'Court time is booked by the top-tier adult. Count each court booking once for the household.',
+    };
+  }
+  const suffix =
+    groupMode === 'adultsTogether'
+      ? ' (both adults)'
+      : groupMode === 'kidsTogether'
+        ? ' (both kids)'
+        : '';
+  return { label: `% indoor play${suffix}`, isCount: false, maxCap: 100 };
+}
+
+function formatSavedDate(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
 }
 
 export function createForm(
   root: HTMLElement,
   getState: () => AppState,
   setState: (next: AppState) => void,
+  getScenarios: () => SavedScenario[],
   callbacks: FormCallbacks,
 ): FormController {
   let isRunning = false;
   let shareTimer: number | null = null;
+  let saveStatusTimer: number | null = null;
+
+  function visiblePersonCards(state: AppState): Array<{
+    pIdx: number;
+    pairWith?: number;
+    groupMode: 'individual' | 'adultsTogether' | 'kidsTogether';
+    title: string;
+    badge: string;
+    editableName: boolean;
+  }> {
+    const cards: Array<{
+      pIdx: number;
+      pairWith?: number;
+      groupMode: 'individual' | 'adultsTogether' | 'kidsTogether';
+      title: string;
+      badge: string;
+      editableName: boolean;
+    }> = [];
+
+    if (state.inputMode.adultsTogether) {
+      cards.push({
+        pIdx: 0,
+        pairWith: 1,
+        groupMode: 'adultsTogether',
+        title: 'Adults (Both)',
+        badge: 'Couple · 2 Adults',
+        editableName: false,
+      });
+    } else {
+      cards.push({
+        pIdx: 0,
+        groupMode: 'individual',
+        title: state.input[0].name,
+        badge: 'Adult 1',
+        editableName: true,
+      });
+      cards.push({
+        pIdx: 1,
+        groupMode: 'individual',
+        title: state.input[1].name,
+        badge: 'Adult 2',
+        editableName: true,
+      });
+    }
+
+    if (state.inputMode.kidsTogether) {
+      cards.push({
+        pIdx: 2,
+        pairWith: 3,
+        groupMode: 'kidsTogether',
+        title: 'Kids (Both)',
+        badge: '2 Kids',
+        editableName: false,
+      });
+    } else {
+      cards.push({
+        pIdx: 2,
+        groupMode: 'individual',
+        title: state.input[2].name,
+        badge: 'Kid 1',
+        editableName: true,
+      });
+      cards.push({
+        pIdx: 3,
+        groupMode: 'individual',
+        title: state.input[3].name,
+        badge: 'Kid 2',
+        editableName: true,
+      });
+    }
+
+    return cards;
+  }
+
+  function renderSavedListHtml(): string {
+    const scenarios = getScenarios();
+    if (scenarios.length === 0) {
+      return `<p class="section-desc" style="margin: 0.5rem 0 0;">No saved scenarios yet. Enter a name above and click Save to keep a snapshot in this browser, or Export JSON for a file backup.</p>`;
+    }
+    return `
+      <ul class="saved-list" data-testid="saved-list">
+        ${scenarios
+          .map(
+            (sc) => `
+          <li class="saved-item">
+            <div class="saved-meta">
+              <span class="saved-name">${escapeHtml(sc.name)}</span>
+              <span class="saved-date">${escapeHtml(formatSavedDate(sc.savedAt))}</span>
+            </div>
+            <div class="saved-actions">
+              <button type="button" class="btn btn-secondary btn-xs" data-load-scenario="${escapeHtml(sc.id)}">Load</button>
+              <button type="button" class="btn btn-secondary btn-xs btn-danger-outline" data-delete-scenario="${escapeHtml(sc.id)}" aria-label="Delete ${escapeHtml(sc.name)}">✕</button>
+            </div>
+          </li>
+        `,
+          )
+          .join('')}
+      </ul>
+    `;
+  }
 
   function render(): void {
     const state = getState();
-    const peopleHtml = state.input
-      .map((person, pIdx) => {
-        const role = pIdx < 2 ? `Adult ${pIdx + 1}` : `Kid ${pIdx - 1}`;
+    const cards = visiblePersonCards(state);
+
+    const peopleHtml = cards
+      .map((card) => {
+        const person = state.input[card.pIdx]!;
         const rowsHtml = PARAMS.map((param) => {
-          const meta = PARAM_META[param];
+          const meta = getParamMeta(param, card.groupMode);
           const range = person[param];
           const wk = meta.isCount
-            ? `<span class="weekly-hint" data-wk="${pIdx}-${param}">≈ ${(range.mode / 52).toFixed(1)}/wk</span>`
+            ? `<span class="weekly-hint" data-wk="${card.pIdx}-${param}">≈ ${(range.mode / 52).toFixed(1)}/wk</span>`
             : '';
           const helper = meta.helper
             ? `<p class="helper-note">${escapeHtml(meta.helper)}</p>`
@@ -81,9 +258,9 @@ export function createForm(
               ${helper}
               <div class="triple-grid">
                 <div class="num-field">
-                  <label for="in-${pIdx}-${param}-min">Least</label>
+                  <label for="in-${card.pIdx}-${param}-min">Least</label>
                   <input
-                    id="in-${pIdx}-${param}-min"
+                    id="in-${card.pIdx}-${param}-min"
                     class="num-input"
                     type="number"
                     inputmode="decimal"
@@ -91,16 +268,16 @@ export function createForm(
                     min="0"
                     ${meta.maxCap !== undefined ? `max="${meta.maxCap}"` : ''}
                     value="${range.min}"
-                    data-testid="in-${pIdx}-${param}-min"
-                    data-person="${pIdx}"
+                    data-testid="in-${card.pIdx}-${param}-min"
+                    data-person="${card.pIdx}"
                     data-param="${param}"
                     data-bound="min"
                   />
                 </div>
                 <div class="num-field">
-                  <label for="in-${pIdx}-${param}-mode">Likely</label>
+                  <label for="in-${card.pIdx}-${param}-mode">Likely</label>
                   <input
-                    id="in-${pIdx}-${param}-mode"
+                    id="in-${card.pIdx}-${param}-mode"
                     class="num-input"
                     type="number"
                     inputmode="decimal"
@@ -108,16 +285,16 @@ export function createForm(
                     min="0"
                     ${meta.maxCap !== undefined ? `max="${meta.maxCap}"` : ''}
                     value="${range.mode}"
-                    data-testid="in-${pIdx}-${param}-mode"
-                    data-person="${pIdx}"
+                    data-testid="in-${card.pIdx}-${param}-mode"
+                    data-person="${card.pIdx}"
                     data-param="${param}"
                     data-bound="mode"
                   />
                 </div>
                 <div class="num-field">
-                  <label for="in-${pIdx}-${param}-max">Most</label>
+                  <label for="in-${card.pIdx}-${param}-max">Most</label>
                   <input
-                    id="in-${pIdx}-${param}-max"
+                    id="in-${card.pIdx}-${param}-max"
                     class="num-input"
                     type="number"
                     inputmode="decimal"
@@ -125,29 +302,33 @@ export function createForm(
                     min="0"
                     ${meta.maxCap !== undefined ? `max="${meta.maxCap}"` : ''}
                     value="${range.max}"
-                    data-testid="in-${pIdx}-${param}-max"
-                    data-person="${pIdx}"
+                    data-testid="in-${card.pIdx}-${param}-max"
+                    data-person="${card.pIdx}"
                     data-param="${param}"
                     data-bound="max"
                   />
                 </div>
               </div>
-              <p class="inline-error" data-testid="err-${pIdx}-${param}" hidden></p>
+              <p class="inline-error" data-testid="err-${card.pIdx}-${param}" hidden></p>
             </div>
           `;
         }).join('');
 
+        const headerTitle = card.editableName
+          ? `<input
+              class="person-name-input"
+              type="text"
+              aria-label="${card.badge} name"
+              value="${escapeHtml(card.title)}"
+              data-person-name="${card.pIdx}"
+            />`
+          : `<div class="person-group-title">${escapeHtml(card.title)}</div>`;
+
         return `
-          <div class="person-card" data-testid="person-${pIdx}">
+          <div class="person-card" data-testid="person-${card.pIdx}">
             <div class="person-header">
-              <input
-                class="person-name-input"
-                type="text"
-                aria-label="${role} name"
-                value="${escapeHtml(person.name)}"
-                data-person-name="${pIdx}"
-              />
-              <span class="person-role">${role}</span>
+              ${headerTitle}
+              <span class="person-role">${escapeHtml(card.badge)}</span>
             </div>
             ${rowsHtml}
           </div>
@@ -214,7 +395,27 @@ export function createForm(
     ).join('');
 
     root.innerHTML = `
-      <div class="people-stack">
+      <section class="panel input-mode-panel" data-testid="input-mode-panel">
+        <h2>Household input mode</h2>
+        <label class="checkbox-row" style="margin-top: 0;">
+          <input
+            type="checkbox"
+            data-testid="chk-adults-together"
+            ${state.inputMode.adultsTogether ? 'checked' : ''}
+          />
+          <span>Enter both adults together (same play estimates per adult)</span>
+        </label>
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="chk-kids-together"
+            ${state.inputMode.kidsTogether ? 'checked' : ''}
+          />
+          <span>Enter both kids together (same play estimates per kid)</span>
+        </label>
+      </section>
+
+      <div class="people-stack" style="margin-top: 0.9rem;">
         ${peopleHtml}
       </div>
 
@@ -315,6 +516,38 @@ export function createForm(
         <div class="error-banner" data-testid="err-correlation" hidden></div>
       </section>
 
+      <section class="panel" data-testid="saved-scenarios" style="margin-top: 1rem;">
+        <h2>Save &amp; load inputs</h2>
+        <div class="save-form-row">
+          <input
+            type="text"
+            class="num-input save-name-input"
+            placeholder="Scenario name (e.g. Realistic year)"
+            aria-label="Scenario name"
+            data-testid="in-scenario-name"
+          />
+          <button type="button" class="btn btn-secondary" data-testid="btn-save-scenario">
+            Save
+          </button>
+        </div>
+        <div class="file-io-row">
+          <button type="button" class="btn btn-secondary btn-xs" data-testid="btn-export-json">
+            Export JSON
+          </button>
+          <button type="button" class="btn btn-secondary btn-xs" data-testid="btn-import-json">
+            Import JSON
+          </button>
+          <input
+            type="file"
+            accept=".json,application/json"
+            data-testid="in-import-json"
+            hidden
+          />
+        </div>
+        <p class="save-status" data-testid="saved-status" hidden></p>
+        ${renderSavedListHtml()}
+      </section>
+
       <details class="panel" data-testid="adv-pricing" style="margin-top: 1rem;">
         <summary>Advanced pricing</summary>
         <div class="details-body">
@@ -404,11 +637,13 @@ export function createForm(
 
   function validateAll(): boolean {
     const state = getState();
+    const cards = visiblePersonCards(state);
     let valid = true;
 
-    for (let p = 0; p < 4; p++) {
+    for (const card of cards) {
+      const p = card.pIdx;
       for (const param of PARAMS) {
-        const meta = PARAM_META[param];
+        const meta = getParamMeta(param, card.groupMode);
         const minEl = root.querySelector<HTMLInputElement>(`[data-testid="in-${p}-${param}-min"]`);
         const modeEl = root.querySelector<HTMLInputElement>(`[data-testid="in-${p}-${param}-mode"]`);
         const maxEl = root.querySelector<HTMLInputElement>(`[data-testid="in-${p}-${param}-max"]`);
@@ -497,7 +732,50 @@ export function createForm(
     }, 3000);
   }
 
+  function showSaveStatus(msg: string, isError = false): void {
+    const el = root.querySelector<HTMLElement>('[data-testid="saved-status"]');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('is-error', isError);
+    el.hidden = false;
+    if (saveStatusTimer !== null) {
+      window.clearTimeout(saveStatusTimer);
+    }
+    saveStatusTimer = window.setTimeout(() => {
+      el.hidden = true;
+    }, 4000);
+  }
+
   function bindEvents(): void {
+    // Grouped vs Separate toggles
+    const chkAdultsTogether = root.querySelector<HTMLInputElement>('[data-testid="chk-adults-together"]');
+    chkAdultsTogether?.addEventListener('change', () => {
+      const state = getState();
+      const together = chkAdultsTogether.checked;
+      state.inputMode.adultsTogether = together;
+      if (together) {
+        const [a1, a2] = mergePairForTogether(state.input[0], state.input[1]);
+        state.input[0] = a1;
+        state.input[1] = a2;
+      }
+      callbacks.onChange();
+      render();
+    });
+
+    const chkKidsTogether = root.querySelector<HTMLInputElement>('[data-testid="chk-kids-together"]');
+    chkKidsTogether?.addEventListener('change', () => {
+      const state = getState();
+      const together = chkKidsTogether.checked;
+      state.inputMode.kidsTogether = together;
+      if (together) {
+        const [k1, k2] = mergePairForTogether(state.input[2], state.input[3]);
+        state.input[2] = k1;
+        state.input[3] = k2;
+      }
+      callbacks.onChange();
+      render();
+    });
+
     // Person names
     root.querySelectorAll<HTMLInputElement>('[data-person-name]').forEach((el) => {
       el.addEventListener('input', () => {
@@ -515,7 +793,7 @@ export function createForm(
         const param = el.dataset.param as ParamKey;
         const bound = el.dataset.bound as 'min' | 'mode' | 'max';
 
-        if (bound === 'mode' && PARAM_META[param].isCount) {
+        if (bound === 'mode' && param !== 'indoorPct') {
           const val = Number(el.value);
           if (el.value.trim() !== '' && Number.isFinite(val)) {
             const wk = root.querySelector<HTMLElement>(`[data-wk="${pIdx}-${param}"]`);
@@ -530,12 +808,11 @@ export function createForm(
         const maxEl = root.querySelector<HTMLInputElement>(`[data-testid="in-${pIdx}-${param}-max"]`);
         const allValid = validateAll();
 
-        // Only commit row values into state when this row is valid so state never becomes unserializable.
         if (minEl && modeEl && maxEl) {
           const minV = Number(minEl.value);
           const modeV = Number(modeEl.value);
           const maxV = Number(maxEl.value);
-          const cap = PARAM_META[param].maxCap;
+          const cap = param === 'indoorPct' ? 100 : undefined;
           const rowOk =
             minEl.value.trim() !== '' &&
             modeEl.value.trim() !== '' &&
@@ -550,6 +827,7 @@ export function createForm(
           if (rowOk) {
             const state = getState();
             state.input[pIdx]![param] = { min: minV, mode: modeV, max: maxV };
+            state.input = syncGroupedInput(state.input, state.inputMode);
           }
         }
 
@@ -611,6 +889,67 @@ export function createForm(
       const state = getState();
       state.pricing.gopb.keep = chkGopb.checked;
       callbacks.onChange();
+    });
+
+    // Saved scenarios & JSON export/import
+    const inScenarioName = root.querySelector<HTMLInputElement>('[data-testid="in-scenario-name"]');
+    const btnSaveScenario = root.querySelector<HTMLButtonElement>('[data-testid="btn-save-scenario"]');
+    const triggerSave = () => {
+      if (!validateAll()) {
+        showSaveStatus('Fix input validation errors before saving.', true);
+        return;
+      }
+      const rawName = inScenarioName?.value.trim() || `Scenario ${new Date().toLocaleDateString('en-US')}`;
+      callbacks.onSaveScenario(rawName);
+    };
+    btnSaveScenario?.addEventListener('click', triggerSave);
+    inScenarioName?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        triggerSave();
+      }
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-load-scenario]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.loadScenario;
+        if (id) callbacks.onLoadScenario(id);
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-delete-scenario]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.deleteScenario;
+        if (id) callbacks.onDeleteScenario(id);
+      });
+    });
+
+    root.querySelector<HTMLButtonElement>('[data-testid="btn-export-json"]')?.addEventListener('click', () => {
+      if (!validateAll()) {
+        showSaveStatus('Fix input validation errors before exporting.', true);
+        return;
+      }
+      callbacks.onExportJson(inScenarioName?.value.trim() || '');
+    });
+
+    const fileInput = root.querySelector<HTMLInputElement>('[data-testid="in-import-json"]');
+    root.querySelector<HTMLButtonElement>('[data-testid="btn-import-json"]')?.addEventListener('click', () => {
+      fileInput?.click();
+    });
+    fileInput?.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      file
+        .text()
+        .then((text) => {
+          callbacks.onImportJson(text);
+        })
+        .catch(() => {
+          showSaveStatus('Could not read the selected file.', true);
+        })
+        .finally(() => {
+          fileInput.value = '';
+        });
     });
 
     // Advanced pricing inputs
@@ -729,6 +1068,7 @@ export function createForm(
     validateAll,
     setRunning,
     showShareMessage,
+    showSaveStatus,
     showCorrelationError,
   };
 }

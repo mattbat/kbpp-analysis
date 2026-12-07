@@ -1,25 +1,41 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('KBPP Membership Analyzer E2E', () => {
-  test('loads with 4 person cards and hidden results', async ({ page }) => {
+  test('loads with grouped Adult/Kid cards by default and expands to 4 cards when unchecked', async ({ page }) => {
     await page.goto('');
+    await expect(page.getByTestId('person-0')).toBeVisible();
+    await expect(page.getByTestId('person-1')).toHaveCount(0);
+    await expect(page.getByTestId('person-2')).toBeVisible();
+    await expect(page.getByTestId('person-3')).toHaveCount(0);
+    await expect(page.getByTestId('results')).toBeHidden();
+
+    // Uncheck both toggles to switch to individual 4-person mode
+    await page.getByTestId('chk-adults-together').uncheck();
+    await page.getByTestId('chk-kids-together').uncheck();
     for (let i = 0; i < 4; i++) {
       await expect(page.getByTestId(`person-${i}`)).toBeVisible();
     }
-    await expect(page.getByTestId('results')).toBeHidden();
   });
 
-  test('runs simulation and displays recommendation, charts, and comparison table', async ({ page }) => {
+  test('runs simulation in Household view and supports toggling to Per-person view', async ({ page }) => {
     await page.goto('');
+    await page.getByTestId('sel-iterations').selectOption('1000');
     await page.getByTestId('btn-run').click();
 
     const recCard = page.getByTestId('rec-card');
     await expect(recCard).toBeVisible({ timeout: 10_000 });
     await expect(recCard).toContainText('%');
+    await expect(page.getByTestId('btn-view-household')).toHaveAttribute('aria-pressed', 'true');
 
     await expect(page.getByTestId('chart-wins')).toBeVisible();
     await expect(page.getByTestId('chart-hist')).toBeVisible();
     await expect(page.getByTestId('tbl-compare')).toBeVisible();
+
+    // Toggle to Per-person view and back
+    await page.getByTestId('btn-view-detailed').click();
+    await expect(page.getByTestId('btn-view-detailed')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('btn-view-household').click();
+    await expect(page.getByTestId('btn-view-household')).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('validates min <= mode <= max and disables Run on error', async ({ page }) => {
@@ -31,7 +47,7 @@ test.describe('KBPP Membership Analyzer E2E', () => {
 
   test('recommends Daily for everyone when all usage is 0/0/0', async ({ page }) => {
     await page.goto('');
-    for (let p = 0; p < 4; p++) {
+    for (const p of [0, 2]) {
       for (const param of ['openPlay', 'events', 'courtHours']) {
         for (const bound of ['min', 'mode', 'max']) {
           await page.getByTestId(`in-${p}-${param}-${bound}`).fill('0');
@@ -47,8 +63,24 @@ test.describe('KBPP Membership Analyzer E2E', () => {
     await expect(recCard).toContainText('Kids: Daily ×2');
   });
 
-  test('has no horizontal overflow on desktop or mobile (including 375px)', async ({ page, browserName }, testInfo) => {
-    void browserName;
+  test('saves a named scenario and loads it back after reset', async ({ page }) => {
+    await page.goto('');
+    await page.getByTestId('in-0-openPlay-mode').fill('145');
+    await page.getByTestId('in-scenario-name').fill('Heavy Summer');
+    await page.getByTestId('btn-save-scenario').click();
+
+    await expect(page.getByTestId('saved-list')).toContainText('Heavy Summer');
+
+    // Reset back to defaults (mode = 100)
+    await page.getByTestId('btn-reset').click();
+    await expect(page.getByTestId('in-0-openPlay-mode')).toHaveValue('100');
+
+    // Load the saved scenario and confirm mode is restored to 145
+    await page.getByTestId('saved-list').getByRole('button', { name: 'Load' }).click();
+    await expect(page.getByTestId('in-0-openPlay-mode')).toHaveValue('145');
+  });
+
+  test('has no horizontal overflow on desktop or mobile (including 375px)', async ({ page }, testInfo) => {
     if (testInfo.project.name === 'Pixel 7') {
       await page.setViewportSize({ width: 375, height: 812 });
     }

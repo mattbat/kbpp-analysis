@@ -3,8 +3,11 @@ import {
   adultSetupFee,
   kidOptionFee,
   priceYear,
+  TIER_RANK,
   type Combo,
+  type KidOption,
   type PricingConfig,
+  type Tier,
 } from './pricing.ts';
 import { cholesky, correlationMatrix, mulberry32 } from './random.ts';
 import {
@@ -37,6 +40,30 @@ export interface Analysis {
   optimal: { mean: number; p10: number; median: number; p90: number };
 }
 
+export interface HouseholdGroupStats {
+  key: string;
+  label: string;
+  memberIndices: number[];
+  /** Representative orientation (lowest mean cost within the symmetric group). */
+  repIndex: number;
+  fixedCost: number;
+  winShare: number;
+  winSE: number;
+  mean: number;
+  median: number;
+  p10: number;
+  p90: number;
+  meanRegret: number;
+}
+
+export interface HouseholdAnalysis {
+  groups: HouseholdGroupStats[];
+  recommendedGroup: HouseholdGroupStats;
+  lowestMeanGroup: HouseholdGroupStats;
+  lowestRegretGroup: HouseholdGroupStats;
+  optimal: Analysis['optimal'];
+}
+
 export interface PersonBreakdown {
   fixedAdults: number;
   fixedKids: number;
@@ -57,6 +84,12 @@ export interface SensitivityRow {
   swing: number;
 }
 
+export interface SensitivityOptions {
+  adultsTogether?: boolean;
+  kidsTogether?: boolean;
+  groupByHousehold?: boolean;
+}
+
 export interface BreakEvenItem {
   activity: string;
   ratePerUnitSaved: number;
@@ -69,6 +102,149 @@ export interface BreakEvenRow {
   feeGap: number;
   note?: string;
   items: BreakEvenItem[];
+}
+
+const TIER_LABEL: Record<Tier, string> = {
+  daily: 'Daily',
+  eagle: 'Eagle',
+  golden: 'Golden Eagle',
+  freedom: 'Freedom Eagle',
+};
+
+const KID_ORDER: Record<KidOption, number> = {
+  junior: 3,
+  goldenAddOn: 2,
+  eagleAddOn: 1,
+  daily: 0,
+};
+
+const KID_LABEL: Record<KidOption, string> = {
+  daily: 'Daily',
+  eagleAddOn: 'Eagle add-on',
+  goldenAddOn: 'Golden add-on',
+  junior: 'Junior',
+};
+
+/**
+ * Canonical key for a household plan, collapsing symmetric A1/A2 and K1/K2 orientations
+ * (e.g., "A1 Freedom + A2 Eagle" and "A1 Eagle + A2 Freedom" share the same key).
+ */
+export function canonicalComboKey(combo: Combo): string {
+  const [a1, a2] = combo.adults.tiers;
+  const adultsKey =
+    combo.adults.kind === 'couple'
+      ? `couple-${a1}`
+      : TIER_RANK[a1] >= TIER_RANK[a2]
+        ? `ind-${a1}-${a2}`
+        : `ind-${a2}-${a1}`;
+
+  const [k1, k2] = combo.kids;
+  const kidsKey =
+    KID_ORDER[k1] >= KID_ORDER[k2] ? `k-${k1}-${k2}` : `k-${k2}-${k1}`;
+
+  return `${adultsKey}|${kidsKey}|gopb-${combo.gopbPaid}${!combo.gopbMember ? '-none' : ''}`;
+}
+
+/** Human-readable household label without A1/A2 or Kid 1/Kid 2 asymmetry. */
+export function canonicalComboLabel(combo: Combo): string {
+  const [a1, a2] = combo.adults.tiers;
+  let adultPart: string;
+  if (combo.adults.kind === 'couple') {
+    adultPart = `Couple ${TIER_LABEL[a1]}`;
+  } else if (a1 === 'daily' && a2 === 'daily') {
+    adultPart = 'Daily (both adults)';
+  } else {
+    const [hi, lo] = TIER_RANK[a1] >= TIER_RANK[a2] ? [a1, a2] : [a2, a1];
+    adultPart = `1 ${TIER_LABEL[hi]} + 1 ${TIER_LABEL[lo]}`;
+  }
+
+  const [k1, k2] = combo.kids;
+  let kidPart: string;
+  if (k1 === k2) {
+    kidPart = `Kids: ${KID_LABEL[k1]} ×2`;
+  } else {
+    const [hiK, loK] = KID_ORDER[k1] >= KID_ORDER[k2] ? [k1, k2] : [k2, k1];
+    kidPart = `Kids: 1 ${KID_LABEL[hiK]} + 1 ${KID_LABEL[loK]}`;
+  }
+
+  let gopbPart = '';
+  if (combo.gopbPaid > 0) {
+    gopbPart = ` · +GOPB ($${combo.gopbPaid})`;
+  } else if (!combo.gopbMember) {
+    gopbPart = ' · No GOPB';
+  }
+
+  return `${adultPart} · ${kidPart}${gopbPart}`;
+}
+
+/**
+ * Aggregates per-combo analysis into symmetric household plan groups.
+ * Win shares sum across mutually exclusive orientations within each group;
+ * cost stats (mean, median, P10, P90, regret) use the group's best-mean orientation.
+ */
+export function groupAnalysisByHousehold(sim: SimResult, analysis: Analysis): HouseholdAnalysis {
+  const byKey = new Map<string, ComboStats[]>();
+  for (const st of analysis.stats) {
+    const key = canonicalComboKey(sim.combos[st.index]!);
+    const list = byKey.get(key);
+    if (list) {
+      list.push(st);
+    } else {
+      byKey.set(key, [st]);
+    }
+  }
+
+  const N = sim.iterations;
+  const groups: HouseholdGroupStats[] = [];
+
+  for (const [key, members] of byKey.entries()) {
+    let winSum = 0;
+    let rep = members[0]!;
+    for (const m of members) {
+      winSum += m.winShare;
+      if (m.mean < rep.mean || (m.mean === rep.mean && m.winShare > rep.winShare)) {
+        rep = m;
+      }
+    }
+    const clampedWin = Math.min(1, Math.max(0, winSum));
+    const repCombo = sim.combos[rep.index]!;
+
+    groups.push({
+      key,
+      label: canonicalComboLabel(repCombo),
+      memberIndices: members.map((m) => m.index),
+      repIndex: rep.index,
+      fixedCost: repCombo.fixedCost,
+      winShare: clampedWin,
+      winSE: Math.sqrt((clampedWin * (1 - clampedWin)) / N),
+      mean: rep.mean,
+      median: rep.median,
+      p10: rep.p10,
+      p90: rep.p90,
+      meanRegret: rep.meanRegret,
+    });
+  }
+
+  groups.sort((a, b) => {
+    if (b.winShare !== a.winShare) return b.winShare - a.winShare;
+    if (a.mean !== b.mean) return a.mean - b.mean;
+    return a.repIndex - b.repIndex;
+  });
+
+  let lowestMeanGroup = groups[0]!;
+  let lowestRegretGroup = groups[0]!;
+  for (const g of groups) {
+    if (g.mean < lowestMeanGroup.mean) lowestMeanGroup = g;
+    if (g.meanRegret < lowestRegretGroup.meanRegret) lowestRegretGroup = g;
+  }
+
+  return {
+    groups,
+    recommendedGroup: groups[0]!,
+    lowestMeanGroup,
+    lowestRegretGroup,
+    optimal: analysis.optimal,
+  };
 }
 
 /** Linear interpolation percentile (R type 7) over a pre-sorted array. */
@@ -241,7 +417,11 @@ const PARAM_LABELS: Record<ParamKey, string> = {
   indoorPct: '% Indoor',
 };
 
-function winShareOf(r: SimResult, comboId: string): { winShare: number; recLabel: string } {
+function winShareOf(
+  r: SimResult,
+  baselineKeyOrId: string,
+  groupByHousehold: boolean,
+): { winShare: number; recLabel: string } {
   const C = r.combos.length;
   const N = r.iterations;
   const wins = new Int32Array(C);
@@ -254,26 +434,60 @@ function winShareOf(r: SimResult, comboId: string): { winShare: number; recLabel
     }
   }
 
-  let targetIdx = -1;
-  let bestIdx = 0;
-  let bestWins = -1;
-  let bestSum = Infinity;
-  for (let c = 0; c < C; c++) {
-    if (r.combos[c]!.id === comboId) {
-      targetIdx = c;
+  if (!groupByHousehold) {
+    let targetIdx = -1;
+    let bestIdx = 0;
+    let bestWins = -1;
+    let bestSum = Infinity;
+    for (let c = 0; c < C; c++) {
+      if (r.combos[c]!.id === baselineKeyOrId) {
+        targetIdx = c;
+      }
+      const w = wins[c]!;
+      const sum = sums[c]!;
+      if (w > bestWins || (w === bestWins && sum < bestSum)) {
+        bestWins = w;
+        bestSum = sum;
+        bestIdx = c;
+      }
     }
+    return {
+      winShare: targetIdx >= 0 ? wins[targetIdx]! / N : 0,
+      recLabel: r.combos[bestIdx]!.label,
+    };
+  }
+
+  // Group wins by canonical household key
+  const groupWins = new Map<string, { wins: number; bestSum: number; label: string }>();
+  for (let c = 0; c < C; c++) {
+    const combo = r.combos[c]!;
+    const key = canonicalComboKey(combo);
     const w = wins[c]!;
     const sum = sums[c]!;
-    if (w > bestWins || (w === bestWins && sum < bestSum)) {
-      bestWins = w;
-      bestSum = sum;
-      bestIdx = c;
+    const existing = groupWins.get(key);
+    if (existing) {
+      existing.wins += w;
+      if (sum < existing.bestSum) existing.bestSum = sum;
+    } else {
+      groupWins.set(key, { wins: w, bestSum: sum, label: canonicalComboLabel(combo) });
     }
   }
 
+  let bestLabel = '';
+  let bestWins = -1;
+  let bestSum = Infinity;
+  for (const g of groupWins.values()) {
+    if (g.wins > bestWins || (g.wins === bestWins && g.bestSum < bestSum)) {
+      bestWins = g.wins;
+      bestSum = g.bestSum;
+      bestLabel = g.label;
+    }
+  }
+
+  const target = groupWins.get(baselineKeyOrId);
   return {
-    winShare: targetIdx >= 0 ? wins[targetIdx]! / N : 0,
-    recLabel: r.combos[bestIdx]!.label,
+    winShare: target ? target.wins / N : 0,
+    recLabel: bestLabel,
   };
 }
 
@@ -281,14 +495,33 @@ export function sensitivity(
   input: HouseholdInput,
   s: SimSettings,
   cfg: PricingConfig,
-  baselineComboId: string,
+  baselineKeyOrId: string,
   iterations = 1000,
+  options: SensitivityOptions = {},
 ): SensitivityRow[] {
+  const adultsTogether = options.adultsTogether ?? false;
+  const kidsTogether = options.kidsTogether ?? false;
+  const groupByHousehold = options.groupByHousehold ?? false;
+
   const rows: SensitivityRow[] = [];
   const sensSettings: SimSettings = { ...s, iterations };
 
-  for (let person = 0; person < 4; person++) {
-    const pInput = input[person]!;
+  const targets: Array<{ person: number; pairWith?: number; name: string }> = [];
+  if (adultsTogether) {
+    targets.push({ person: 0, pairWith: 1, name: 'Adults (Both)' });
+  } else {
+    targets.push({ person: 0, name: input[0].name });
+    targets.push({ person: 1, name: input[1].name });
+  }
+  if (kidsTogether) {
+    targets.push({ person: 2, pairWith: 3, name: 'Kids (Both)' });
+  } else {
+    targets.push({ person: 2, name: input[2].name });
+    targets.push({ person: 3, name: input[3].name });
+  }
+
+  for (const target of targets) {
+    const pInput = input[target.person]!;
     for (const param of PARAMS) {
       const range = pInput[param];
       if (range.min >= range.max) {
@@ -296,19 +529,25 @@ export function sensitivity(
       }
 
       const lowInput = cloneInput(input);
-      lowInput[person]![param] = { min: range.min, mode: range.min, max: range.min };
+      lowInput[target.person]![param] = { min: range.min, mode: range.min, max: range.min };
+      if (target.pairWith !== undefined && param !== 'courtHours') {
+        lowInput[target.pairWith]![param] = { min: range.min, mode: range.min, max: range.min };
+      }
       const lowRes = simulate(lowInput, sensSettings, cfg);
-      const lowStats = winShareOf(lowRes, baselineComboId);
+      const lowStats = winShareOf(lowRes, baselineKeyOrId, groupByHousehold);
 
       const highInput = cloneInput(input);
-      highInput[person]![param] = { min: range.max, mode: range.max, max: range.max };
+      highInput[target.person]![param] = { min: range.max, mode: range.max, max: range.max };
+      if (target.pairWith !== undefined && param !== 'courtHours') {
+        highInput[target.pairWith]![param] = { min: range.max, mode: range.max, max: range.max };
+      }
       const highRes = simulate(highInput, sensSettings, cfg);
-      const highStats = winShareOf(highRes, baselineComboId);
+      const highStats = winShareOf(highRes, baselineKeyOrId, groupByHousehold);
 
       rows.push({
-        person,
+        person: target.person,
         param,
-        label: `${pInput.name} · ${PARAM_LABELS[param]}`,
+        label: `${target.name} · ${PARAM_LABELS[param]}`,
         winAtMin: lowStats.winShare,
         winAtMax: highStats.winShare,
         recAtMinLabel: lowStats.recLabel,

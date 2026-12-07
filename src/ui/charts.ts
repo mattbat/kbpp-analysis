@@ -11,7 +11,7 @@ import {
   PointElement,
   Tooltip,
 } from 'chart.js';
-import { histogram, type Analysis, type SensitivityRow } from '../analysis.ts';
+import { histogram, type SensitivityRow } from '../analysis.ts';
 import type { SimResult } from '../simulate.ts';
 import { fmtMoney, fmtPct } from './format.ts';
 
@@ -27,6 +27,12 @@ Chart.register(
   Legend,
   Filler,
 );
+
+export interface ChartPlanRow {
+  label: string;
+  winShare: number;
+  repIndex: number;
+}
 
 const activeCharts = new Map<string, Chart>();
 
@@ -51,16 +57,15 @@ function shortLabel(label: string, maxLen = 42): string {
 
 export function renderWinShareChart(
   canvas: HTMLCanvasElement,
-  sim: SimResult,
-  analysis: Analysis,
+  rows: ChartPlanRow[],
 ): void {
   destroyChart('wins');
 
-  const top = analysis.stats.slice(0, 8).filter((s) => s.winShare > 0);
+  const top = rows.slice(0, 8).filter((s) => s.winShare > 0);
   const topSum = top.reduce((acc, s) => acc + s.winShare, 0);
   const others = Math.max(0, 1 - topSum);
 
-  const labels = top.map((s) => shortLabel(sim.combos[s.index]!.label));
+  const labels = top.map((s) => shortLabel(s.label));
   const data = top.map((s) => +(s.winShare * 100).toFixed(2));
   const colors: string[] = top.map((_, i) => (i === 0 ? '#c8f028' : i === 1 ? '#00bf63' : '#3b82f6'));
 
@@ -126,11 +131,11 @@ const HIST_COLORS = [
 export function renderHistogramChart(
   canvas: HTMLCanvasElement,
   sim: SimResult,
-  analysis: Analysis,
+  rows: ChartPlanRow[],
 ): void {
   destroyChart('hist');
 
-  const top4 = analysis.stats.slice(0, 4);
+  const top4 = rows.slice(0, 4);
   const C = sim.combos.length;
   const N = sim.iterations;
   const BINS = 40;
@@ -141,7 +146,7 @@ export function renderHistogramChart(
   const seriesValues: Float64Array[] = top4.map((st) => {
     const arr = new Float64Array(N);
     for (let i = 0; i < N; i++) {
-      const v = sim.costs[i * C + st.index]!;
+      const v = sim.costs[i * C + st.repIndex]!;
       arr[i] = v;
       if (v < globalMin) globalMin = v;
       if (v > globalMax) globalMax = v;
@@ -169,7 +174,7 @@ export function renderHistogramChart(
     const pct = counts.map((c) => +((c / N) * 100).toFixed(2));
     const palette = HIST_COLORS[idx % HIST_COLORS.length]!;
     return {
-      label: shortLabel(sim.combos[st.index]!.label, 34),
+      label: shortLabel(st.label, 34),
       data: pct,
       borderColor: palette.stroke,
       backgroundColor: palette.fill,

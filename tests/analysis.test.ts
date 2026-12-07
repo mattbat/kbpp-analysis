@@ -2,14 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   analyze,
   breakEvens,
+  canonicalComboKey,
+  canonicalComboLabel,
+  groupAnalysisByHousehold,
   histogram,
   meanBreakdown,
   percentile,
   sensitivity,
 } from '../src/analysis.ts';
 import { cloneInput, DEFAULT_INPUT, DEFAULT_SETTINGS } from '../src/defaults.ts';
-import { DEFAULT_PRICING } from '../src/pricing.ts';
+import { DEFAULT_PRICING, enumerateCombos } from '../src/pricing.ts';
 import { simulate } from '../src/simulate.ts';
+import { defaultState } from '../src/ui/state.ts';
 
 describe('analysis', () => {
   it('computes linear-interpolation percentiles accurately', () => {
@@ -64,6 +68,36 @@ describe('analysis', () => {
     expect(sim.combos[a.recommendedIndex]!.id).toBe('ind-daily-daily|k1-daily|k2-daily|gopb-80');
   });
 
+  it('collapses symmetric A1/A2 and K1/K2 combos in household view', () => {
+    const combos = enumerateCombos(DEFAULT_PRICING);
+    const fe = combos.find((c) => c.id === 'ind-freedom-eagle|k1-goldenAddOn|k2-eagleAddOn|gopb-0')!;
+    const ef = combos.find((c) => c.id === 'ind-eagle-freedom|k1-eagleAddOn|k2-goldenAddOn|gopb-0')!;
+    expect(canonicalComboKey(fe)).toBe(canonicalComboKey(ef));
+    expect(canonicalComboLabel(fe)).toBe(
+      '1 Freedom Eagle + 1 Eagle · Kids: 1 Golden add-on + 1 Eagle add-on',
+    );
+    expect(canonicalComboLabel(ef)).toBe(canonicalComboLabel(fe));
+
+    const s = { ...DEFAULT_SETTINGS, iterations: 500 };
+    const sim = simulate(DEFAULT_INPUT, s, DEFAULT_PRICING);
+    const a = analyze(sim);
+    const hh = groupAnalysisByHousehold(sim, a);
+
+    // Fewer household groups than raw directional combos
+    expect(hh.groups.length).toBeLessThan(sim.combos.length);
+    const groupWinSum = hh.groups.reduce((acc, g) => acc + g.winShare, 0);
+    expect(groupWinSum).toBeCloseTo(1, 10);
+
+    // Every group's winShare equals the sum of its member combos' winShares
+    for (const g of hh.groups) {
+      const memberSum = g.memberIndices.reduce((acc, idx) => {
+        const st = a.stats.find((x) => x.index === idx)!;
+        return acc + st.winShare;
+      }, 0);
+      expect(g.winShare).toBeCloseTo(memberSum, 10);
+    }
+  });
+
   it('histogram counts sum to N', () => {
     const vals = [100, 120, 150, 200, 200, 250, 300, 400, 500];
     const counts = histogram(vals, 10, 100, 500);
@@ -81,7 +115,7 @@ describe('analysis', () => {
     expect(indoorOp.unitsToBreakEven).toBeCloseTo(60, 10);
   });
 
-  it('sensitivity returns sorted swings and skips constant inputs', () => {
+  it('sensitivity returns sorted swings in both separate and grouped modes', () => {
     const s = { ...DEFAULT_SETTINGS, iterations: 300 };
     const sim = simulate(DEFAULT_INPUT, s, DEFAULT_PRICING);
     const a = analyze(sim);
@@ -92,5 +126,20 @@ describe('analysis', () => {
     for (let i = 1; i < rows.length; i++) {
       expect(rows[i - 1]!.swing).toBeGreaterThanOrEqual(rows[i]!.swing);
     }
+
+    // Grouped mode (Adults together + Kids together + Household grouping)
+    const def = defaultState();
+    const gSim = simulate(def.input, s, def.pricing);
+    const gA = analyze(gSim);
+    const gHh = groupAnalysisByHousehold(gSim, gA);
+    const gRows = sensitivity(def.input, s, def.pricing, gHh.recommendedGroup.key, 200, {
+      adultsTogether: true,
+      kidsTogether: true,
+      groupByHousehold: true,
+    });
+    // 4 adult params + 3 kid params (kids courtHours = 0/0/0) = 7
+    expect(gRows).toHaveLength(7);
+    expect(gRows.some((r) => r.label.startsWith('Adults (Both)'))).toBe(true);
+    expect(gRows.some((r) => r.label.startsWith('Kids (Both)'))).toBe(true);
   });
 });

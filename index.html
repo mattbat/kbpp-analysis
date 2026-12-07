@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KBPP Membership Analyzer</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a1628'/%3E%3Ccircle cx='16' cy='16' r='10' fill='%23c8f028'/%3E%3Ccircle cx='12' cy='13' r='1.7' fill='%230a1628'/%3E%3Ccircle cx='20' cy='13' r='1.7' fill='%230a1628'/%3E%3Ccircle cx='16' cy='19' r='1.7' fill='%230a1628'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="site-header">
+        <div class="header-inner">
+          <div class="brand-badge">KickingBird PicklePlaza · Edmond, OK</div>
+          <h1>KBPP Membership Analyzer</h1>
+          <p class="subtitle">
+            Monte Carlo simulator comparing every household membership combination across your family's expected year of play.
+          </p>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="left-col" aria-label="Simulation inputs">
+          <div id="form-root"></div>
+        </section>
+
+        <section class="right-col" aria-label="Simulation results">
+          <div id="empty-state" class="panel empty-state">
+            <h2>Ready to simulate your year</h2>
+            <p>
+              Adjust each family member's annual play estimates (Least / Likely / Most), tweak household correlations or advanced pricing if needed, then click <strong>Run simulation</strong>.
+            </p>
+            <ul class="empty-bullets">
+              <li>Generates PERT distributions linked across the household via a Gaussian copula.</li>
+              <li>Prices every simulated year against all valid adult couple, mixed individual, kid add-on, Junior, and GOPB combinations.</li>
+              <li>Shows cheapest-plan win shares, cost distributions, regret, per-person breakdown, sensitivity, and break-even points.</li>
+            </ul>
+          </div>
+
+          <div id="running-banner" class="panel running-banner" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="running-text">Running simulation…</span>
+          </div>
+
+          <div id="results-root" data-testid="results" hidden></div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <p>
+          Pricing defaults sourced from
+          <a href="https://www.kickingbirdpickleplaza.com/join" target="_blank" rel="noopener noreferrer">kickingbirdpickleplaza.com/join</a>
+          as of 2026-12-07. Every rate is editable in Advanced pricing.
+        </p>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

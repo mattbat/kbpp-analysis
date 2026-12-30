@@ -702,12 +702,8 @@ export function tierDriversComparison(
     for (const c of simpleIndices) {
       const combo = sim.combos[c]!;
       if (combo.adults.tiers[0] !== tier) continue;
-      // For Freedom Cap, specifically prefer the all-you-can-play Freedom kid add-on if available.
-      if (
-        tier === 'freedom' &&
-        cfg.freedomAllowsFreedomAddOn &&
-        combo.kids[0] === 'freedomAddOn'
-      ) {
+      // For Freedom Cap, specifically prefer the all-you-can-play Freedom kid add-on.
+      if (tier === 'freedom' && combo.kids[0] === 'freedomAddOn') {
         bestCombo = combo;
         break;
       }
@@ -1050,7 +1046,7 @@ export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
 
   const rows: BreakEvenRow[] = [];
 
-  if (cfg.freedomAllowsFreedomAddOn && famFreedomFee > famEagleFee) {
+  if (famFreedomFee > famEagleFee) {
     rows.push({
       from: 'Family Eagle (Couple + 2× Eagle kids)',
       to: 'Family Freedom (Couple + 2× Freedom kids)',
@@ -1070,7 +1066,7 @@ export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
     });
   }
 
-  if (cfg.freedomAllowsFreedomAddOn && famFreedomFee > famGoldenFee) {
+  if (famFreedomFee > famGoldenFee) {
     rows.push({
       from: 'Family Golden (Couple + 2× Golden kids)',
       to: 'Family Freedom (Couple + 2× Freedom kids)',
@@ -1120,7 +1116,7 @@ export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
     },
   );
 
-  if (cfg.freedomAllowsFreedomAddOn && kidGoldenToFreedom > 0) {
+  if (kidGoldenToFreedom > 0) {
     rows.push({
       from: 'Kid Golden add-on',
       to: 'Kid Freedom add-on',

@@ -649,23 +649,9 @@ export function createForm(
             </select>
           </div>
 
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              data-testid="chk-freedom-freedom-addon"
-              ${state.pricing.freedomAllowsFreedomAddOn ? 'checked' : ''}
-            />
-            <span>Allow Freedom kid add-on (<span data-lbl-freedom-addon>$${state.pricing.kidFee.freedomAddOn}</span>, $0 usage) with Freedom adult</span>
-          </label>
-
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              data-testid="chk-freedom-golden-addon"
-              ${state.pricing.freedomAllowsGoldenAddOn ? 'checked' : ''}
-            />
-            <span>Allow Golden kid add-on (<span data-lbl-golden-addon>$${state.pricing.kidFee.goldenAddOn}</span>) with Freedom adult</span>
-          </label>
+          <p class="helper-note" style="margin-top: 0.6rem;">
+            Child add-ons ($${state.pricing.kidFee.eagleAddOn} Eagle / $${state.pricing.kidFee.goldenAddOn} Golden / $${state.pricing.kidFee.freedomAddOn} Freedom) must match one of the parents' paid tiers. Daily and standalone Junior ($${state.pricing.kidFee.junior}) are always eligible.
+          </p>
 
           <button type="button" class="btn btn-secondary btn-small" data-testid="btn-reset-pricing">
             Reset to site prices
@@ -1054,13 +1040,6 @@ export function createForm(
         const val = Number(el.value);
         if (Number.isFinite(val) && val >= 0) {
           getState().pricing.kidFee[field] = val;
-          if (field === 'goldenAddOn') {
-            const lbl = root.querySelector<HTMLElement>('[data-lbl-golden-addon]');
-            if (lbl) lbl.textContent = `$${val}`;
-          } else if (field === 'freedomAddOn') {
-            const lbl = root.querySelector<HTMLElement>('[data-lbl-freedom-addon]');
-            if (lbl) lbl.textContent = `$${val}`;
-          }
           callbacks.onChange();
         }
       });
@@ -1115,18 +1094,6 @@ export function createForm(
     const selCovered = root.querySelector<HTMLSelectElement>('[data-testid="sel-gopb-covered"]');
     selCovered?.addEventListener('change', () => {
       getState().pricing.gopb.coveredRule = selCovered.value as 'allPaidAdults' | 'anyPaidAdult';
-      callbacks.onChange();
-    });
-
-    const chkFreedomOwnAddon = root.querySelector<HTMLInputElement>('[data-testid="chk-freedom-freedom-addon"]');
-    chkFreedomOwnAddon?.addEventListener('change', () => {
-      getState().pricing.freedomAllowsFreedomAddOn = chkFreedomOwnAddon.checked;
-      callbacks.onChange();
-    });
-
-    const chkFreedomAddon = root.querySelector<HTMLInputElement>('[data-testid="chk-freedom-golden-addon"]');
-    chkFreedomAddon?.addEventListener('change', () => {
-      getState().pricing.freedomAllowsGoldenAddOn = chkFreedomAddon.checked;
       callbacks.onChange();
     });
 

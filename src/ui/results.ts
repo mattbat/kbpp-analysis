@@ -263,9 +263,7 @@ function renderCapComparisonCard(
       ? `In the ${fmtPct(cap.probRecExceedsCap)} of heavy-play years where your recommended plan crosses the cap, it averages ${fmtMoney(cap.meanOverCapWhenExceeded)} over the cap (P90 = ${fmtMoney(cap.recP90)}).`
       : '';
 
-  const assumptionNote = cfg.freedomAllowsFreedomAddOn
-    ? `Assumes Freedom Eagle kid add-ons at ${fmtMoney(cfg.kidFee.freedomAddOn)}/kid ($0 usage, editable in Advanced pricing)${cfg.earlyBird.enabled ? `, annualized for Phase 1 Early Bird (${12 + cfg.earlyBird.bonusMonths} months for the price of 12)` : ''}.`
-    : `Freedom kid add-ons are disabled in Advanced pricing; cap uses Golden kid add-ons.`;
+  const assumptionNote = `Includes Freedom Eagle kid add-ons at ${fmtMoney(cfg.kidFee.freedomAddOn)}/kid ($0 usage, matching Freedom parents)${cfg.earlyBird.enabled ? `, annualized for Phase 1 Early Bird (${12 + cfg.earlyBird.bonusMonths} months for the price of 12)` : ''}.`;
 
   return `
     <section class="panel cap-card${isClose ? ' cap-close' : ''}" data-testid="cap-card">

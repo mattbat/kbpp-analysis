@@ -75,11 +75,11 @@ describe('analysis', () => {
 
   it('collapses symmetric A1/A2 and K1/K2 combos in household view', () => {
     const combos = enumerateCombos(DEFAULT_PRICING);
-    const fe = combos.find((c) => c.id === 'ind-freedom-eagle|k1-goldenAddOn|k2-eagleAddOn|gopb-0')!;
-    const ef = combos.find((c) => c.id === 'ind-eagle-freedom|k1-eagleAddOn|k2-goldenAddOn|gopb-0')!;
+    const fe = combos.find((c) => c.id === 'ind-freedom-eagle|k1-freedomAddOn|k2-eagleAddOn|gopb-0')!;
+    const ef = combos.find((c) => c.id === 'ind-eagle-freedom|k1-eagleAddOn|k2-freedomAddOn|gopb-0')!;
     expect(canonicalComboKey(fe)).toBe(canonicalComboKey(ef));
     expect(canonicalComboLabel(fe)).toBe(
-      '1 Freedom Eagle + 1 Eagle · Kids: 1 Golden add-on + 1 Eagle add-on',
+      '1 Freedom Eagle + 1 Eagle · Kids: 1 Freedom add-on + 1 Eagle add-on',
     );
     expect(canonicalComboLabel(ef)).toBe(canonicalComboLabel(fe));
 
@@ -107,7 +107,7 @@ describe('analysis', () => {
     const s = { ...DEFAULT_SETTINGS, iterations: 400 };
     const fullSim = simulate(DEFAULT_INPUT, s, DEFAULT_PRICING);
     const simpleSim = filterSimResult(fullSim, isSimpleCombo);
-    expect(simpleSim.combos).toHaveLength(14);
+    expect(simpleSim.combos).toHaveLength(11);
 
     const simpleAnalysis = analyze(simpleSim);
     const winSum = simpleAnalysis.stats.reduce((acc, st) => acc + st.winShare, 0);

@@ -27,24 +27,24 @@ describe('pricing', () => {
   });
 
   it('enumerates exact expected combo counts across GOPB modes', () => {
-    expect(enumerateCombos(DEFAULT_PRICING)).toHaveLength(286);
+    expect(enumerateCombos(DEFAULT_PRICING)).toHaveLength(181);
 
     const dropAllPaid = clonePricing(DEFAULT_PRICING);
     dropAllPaid.gopb.keep = false;
     dropAllPaid.gopb.coveredRule = 'allPaidAdults';
-    expect(enumerateCombos(dropAllPaid)).toHaveLength(390);
+    expect(enumerateCombos(dropAllPaid)).toHaveLength(239);
 
     const dropAnyPaid = clonePricing(DEFAULT_PRICING);
     dropAnyPaid.gopb.keep = false;
     dropAnyPaid.gopb.coveredRule = 'anyPaidAdult';
-    expect(enumerateCombos(dropAnyPaid)).toHaveLength(290);
+    expect(enumerateCombos(dropAnyPaid)).toHaveLength(185);
   });
 
   it('identifies matching simple-view plans and applies couple discount only when both adults match', () => {
     const combos = enumerateCombos(DEFAULT_PRICING);
     const simple = combos.filter(isSimpleCombo);
-    // 2 (daily) + 3 (couple eagle) + 4 (couple golden) + 5 (couple freedom) = 14
-    expect(simple).toHaveLength(14);
+    // 2 (daily) + 3 (couple eagle) + 3 (couple golden) + 3 (couple freedom) = 11
+    expect(simple).toHaveLength(11);
     expect(simple.some((c) => c.adults.kind === 'couple' && c.adults.tiers[0] === 'golden')).toBe(
       true,
     );
@@ -59,6 +59,18 @@ describe('pricing', () => {
           c.kids[0] === 'freedomAddOn',
       ),
     ).toBe(true);
+    // Couple Freedom must NOT allow Eagle or Golden kid add-ons
+    expect(
+      combos.some(
+        (c) =>
+          c.adults.kind === 'couple' &&
+          c.adults.tiers[0] === 'freedom' &&
+          (c.kids[0] === 'eagleAddOn' ||
+            c.kids[1] === 'eagleAddOn' ||
+            c.kids[0] === 'goldenAddOn' ||
+            c.kids[1] === 'goldenAddOn'),
+      ),
+    ).toBe(false);
 
     // Couple Freedom ($1,845) uses couple discount vs 2×$960 ($1,920)
     const cplFreedom = simple.find(
@@ -73,40 +85,42 @@ describe('pricing', () => {
     expect(isSimpleCombo(mixedFG)).toBe(false);
     expect(mixedFG.fixedCost).toBe(960 + 720);
 
-    // With keep = false, daily has 2 GOPB variants × 2 matching kid pairs → 16 simple plans
+    // With keep = false, daily has 2 GOPB variants × 2 matching kid pairs → 13 simple plans
     const noKeep = clonePricing(DEFAULT_PRICING);
     noKeep.gopb.keep = false;
-    expect(enumerateCombos(noKeep).filter(isSimpleCombo)).toHaveLength(16);
+    expect(enumerateCombos(noKeep).filter(isSimpleCombo)).toHaveLength(13);
   });
 
-  it('enforces kid add-on eligibility rules', () => {
-    expect(
-      eligibleKidOptions({ kind: 'individual', tiers: ['daily', 'daily'] }, DEFAULT_PRICING),
-    ).toEqual(['daily', 'junior']);
+  it('enforces kid add-on must match one of the parents tiers', () => {
+    expect(eligibleKidOptions({ kind: 'individual', tiers: ['daily', 'daily'] })).toEqual([
+      'daily',
+      'junior',
+    ]);
 
-    expect(
-      eligibleKidOptions({ kind: 'couple', tiers: ['eagle', 'eagle'] }, DEFAULT_PRICING),
-    ).toEqual(['daily', 'eagleAddOn', 'junior']);
+    expect(eligibleKidOptions({ kind: 'couple', tiers: ['eagle', 'eagle'] })).toEqual([
+      'daily',
+      'eagleAddOn',
+      'junior',
+    ]);
 
-    expect(
-      eligibleKidOptions({ kind: 'couple', tiers: ['golden', 'golden'] }, DEFAULT_PRICING),
-    ).toEqual(['daily', 'eagleAddOn', 'goldenAddOn', 'junior']);
+    expect(eligibleKidOptions({ kind: 'couple', tiers: ['golden', 'golden'] })).toEqual([
+      'daily',
+      'goldenAddOn',
+      'junior',
+    ]);
 
-    expect(
-      eligibleKidOptions({ kind: 'couple', tiers: ['freedom', 'freedom'] }, DEFAULT_PRICING),
-    ).toEqual(['daily', 'eagleAddOn', 'freedomAddOn', 'goldenAddOn', 'junior']);
+    expect(eligibleKidOptions({ kind: 'couple', tiers: ['freedom', 'freedom'] })).toEqual([
+      'daily',
+      'freedomAddOn',
+      'junior',
+    ]);
 
-    const noFreedomGolden = clonePricing(DEFAULT_PRICING);
-    noFreedomGolden.freedomAllowsGoldenAddOn = false;
-    expect(
-      eligibleKidOptions({ kind: 'couple', tiers: ['freedom', 'freedom'] }, noFreedomGolden),
-    ).toEqual(['daily', 'eagleAddOn', 'freedomAddOn', 'junior']);
-
-    const noFreedomOwn = clonePricing(DEFAULT_PRICING);
-    noFreedomOwn.freedomAllowsFreedomAddOn = false;
-    expect(
-      eligibleKidOptions({ kind: 'couple', tiers: ['freedom', 'freedom'] }, noFreedomOwn),
-    ).toEqual(['daily', 'eagleAddOn', 'goldenAddOn', 'junior']);
+    expect(eligibleKidOptions({ kind: 'individual', tiers: ['freedom', 'eagle'] })).toEqual([
+      'daily',
+      'eagleAddOn',
+      'freedomAddOn',
+      'junior',
+    ]);
   });
 
   it('splits indoor/outdoor counts with rounding and conservation', () => {

@@ -44,6 +44,8 @@ test.describe('KBPP Membership Analyzer E2E', () => {
     await expect(compareTbl).toBeVisible();
     await expect(compareTbl).toContainText('Couple Golden Eagle');
     await expect(compareTbl).toContainText('Couple Freedom Eagle');
+    await expect(compareTbl).not.toContainText('Couple Freedom Eagle · Kids: Eagle add-on');
+    await expect(compareTbl).not.toContainText('Couple Freedom Eagle · Kids: Golden add-on');
 
     // Head-to-head break-even comparator defaults to Family Eagle vs Family Freedom (+$1,230/yr)
     const h2hBox = page.getByTestId('be-head-to-head');

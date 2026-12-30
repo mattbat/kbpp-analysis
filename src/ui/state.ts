@@ -270,15 +270,6 @@ function parsePricing(raw: unknown): PricingConfig | null {
     };
   }
 
-  if (typeof c.freedomAllowsGoldenAddOn !== 'boolean') return null;
-  const freedomAllowsFreedomAddOn =
-    c.freedomAllowsFreedomAddOn === undefined
-      ? DEFAULT_PRICING.freedomAllowsFreedomAddOn
-      : typeof c.freedomAllowsFreedomAddOn === 'boolean'
-        ? c.freedomAllowsFreedomAddOn
-        : null;
-  if (freedomAllowsFreedomAddOn === null) return null;
-
   const finalRates = parsedRates as Record<(typeof TIERS)[number], UsageRates>;
   let finalFreedomAddOn = freedomAddOnFee;
 
@@ -333,8 +324,6 @@ function parsePricing(raw: unknown): PricingConfig | null {
       coveredRule: gopb.coveredRule,
     },
     earlyBird,
-    freedomAllowsGoldenAddOn: c.freedomAllowsGoldenAddOn,
-    freedomAllowsFreedomAddOn,
   };
 }
 

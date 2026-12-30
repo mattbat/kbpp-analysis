@@ -52,8 +52,6 @@ export interface PricingConfig {
     coveredRule: 'allPaidAdults' | 'anyPaidAdult';
   };
   earlyBird: EarlyBirdConfig;
-  freedomAllowsGoldenAddOn: boolean;
-  freedomAllowsFreedomAddOn: boolean;
 }
 
 /** Source: kickingbirdpickleplaza.com (/join, /early-bird-members, /questions) + Town Hall, as of 2026-12-29. */
@@ -98,8 +96,6 @@ export const DEFAULT_PRICING: PricingConfig = {
       goldenCouple: 9,
     },
   },
-  freedomAllowsGoldenAddOn: true,
-  freedomAllowsFreedomAddOn: true,
 };
 
 export type KidOption = 'daily' | 'eagleAddOn' | 'goldenAddOn' | 'freedomAddOn' | 'junior';
@@ -180,8 +176,6 @@ export function clonePricing(cfg: PricingConfig): PricingConfig {
       bonusMonths: cfg.earlyBird.bonusMonths,
       freeEvents: { ...cfg.earlyBird.freeEvents },
     },
-    freedomAllowsGoldenAddOn: cfg.freedomAllowsGoldenAddOn,
-    freedomAllowsFreedomAddOn: cfg.freedomAllowsFreedomAddOn,
   };
 }
 
@@ -209,25 +203,23 @@ export function enumerateAdultSetups(): AdultSetup[] {
   return setups;
 }
 
-export function eligibleKidOptions(adults: AdultSetup, cfg: PricingConfig): KidOption[] {
+/**
+ * Valid kid options for an adult setup.
+ * Child add-ons must match one of the parents' paid tiers (e.g., Couple Freedom -> Freedom add-on only).
+ * Daily and standalone Junior ($300) are always available.
+ */
+export function eligibleKidOptions(adults: AdultSetup): KidOption[] {
   const [a1, a2] = adults.tiers;
   const opts: KidOption[] = ['daily'];
 
-  const hasAnyPaid = a1 !== 'daily' || a2 !== 'daily';
-  if (hasAnyPaid) {
+  if (a1 === 'eagle' || a2 === 'eagle') {
     opts.push('eagleAddOn');
   }
-
-  const hasGolden = a1 === 'golden' || a2 === 'golden';
-  const hasFreedom = a1 === 'freedom' || a2 === 'freedom';
-
-  // List freedomAddOn before goldenAddOn so at equal cost/fixedCost, Freedom add-on wins ties.
-  if (cfg.freedomAllowsFreedomAddOn && hasFreedom) {
-    opts.push('freedomAddOn');
-  }
-
-  if (hasGolden || (cfg.freedomAllowsGoldenAddOn && hasFreedom)) {
+  if (a1 === 'golden' || a2 === 'golden') {
     opts.push('goldenAddOn');
+  }
+  if (a1 === 'freedom' || a2 === 'freedom') {
+    opts.push('freedomAddOn');
   }
 
   opts.push('junior');
@@ -302,7 +294,7 @@ export function enumerateCombos(cfg: PricingConfig): Combo[] {
 
   for (const adults of setups) {
     const [a1, a2] = adults.tiers;
-    const kidOpts = eligibleKidOptions(adults, cfg);
+    const kidOpts = eligibleKidOptions(adults);
     const covered =
       cfg.gopb.coveredRule === 'allPaidAdults'
         ? a1 !== 'daily' && a2 !== 'daily'

@@ -148,6 +148,34 @@ export interface BreakEvenRow {
   items: BreakEvenItem[];
 }
 
+export interface HeadToHeadItem {
+  activity: string;
+  ratePerUnitSaved: number;
+  fullUnitsToBreakEven: number;
+  extraUnitsFromModeled: number;
+}
+
+export interface HeadToHeadComparison {
+  comboA: Combo;
+  comboB: Combo;
+  meanA: number;
+  meanB: number;
+  p90A: number;
+  p90B: number;
+  aWinShare: number;
+  bWinShare: number;
+  tieShare: number;
+  /** comboB.fixedCost - comboA.fixedCost */
+  feeGap: number;
+  /** meanB - meanA (positive => Plan A cheaper on average; negative => Plan B cheaper on average) */
+  netGapMean: number;
+  /** Mean variable usage saved per year by choosing Plan B over Plan A */
+  variableSavingsMean: number;
+  /** Fractional extra play at current mix needed to close netGapMean (null if already cheaper or no savings) */
+  extraPlayPctToFlip: number | null;
+  items: HeadToHeadItem[];
+}
+
 const TIER_LABEL: Record<Tier, string> = {
   daily: 'Daily',
   eagle: 'Eagle',
@@ -996,6 +1024,10 @@ export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
     evIn: Math.max(0, cfg.rates.daily.evIn - dEv),
   };
 
+  const famEagleFee = (cfg.coupleFee.eagle + 2 * cfg.kidFee.eagleAddOn) * factor;
+  const famGoldenFee = (cfg.coupleFee.golden + 2 * cfg.kidFee.goldenAddOn) * factor;
+  const famFreedomFee = (cfg.coupleFee.freedom + 2 * cfg.kidFee.freedomAddOn) * factor;
+
   const indDailyToEagle = (cfg.individualFee.eagle - cfg.individualFee.daily) * factor;
   const indEagleToGolden = (cfg.individualFee.golden - cfg.individualFee.eagle) * factor;
   const indGoldenToFreedom = (cfg.individualFee.freedom - cfg.individualFee.golden) * factor;
@@ -1012,7 +1044,43 @@ export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
     ? `Daily rates include GOPB discounts ($${cfg.gopb.dailyEventDiscount} events, $${cfg.gopb.dailyCourtDiscount.toFixed(2)}/hr courts). ${waiveDesc} also waives the $${cfg.gopb.familyFee} GOPB family fee.`
     : undefined;
 
-  const rows: BreakEvenRow[] = [
+  const ebNote = cfg.earlyBird.enabled
+    ? `Annualized for Phase 1 Early Bird (${12 + cfg.earlyBird.bonusMonths} mo for price of 12). Free club events further favor Eagle/Golden.`
+    : 'Combined household units across both adults and both kids.';
+
+  const rows: BreakEvenRow[] = [];
+
+  if (cfg.freedomAllowsFreedomAddOn && famFreedomFee > famEagleFee) {
+    rows.push({
+      from: 'Family Eagle (Couple + 2× Eagle kids)',
+      to: 'Family Freedom (Couple + 2× Freedom kids)',
+      feeGap: famFreedomFee - famEagleFee,
+      note: ebNote,
+      items: buildBreakEvenItems(famFreedomFee - famEagleFee, cfg.rates.eagle, cfg.rates.freedom),
+    });
+  }
+
+  if (famGoldenFee > famEagleFee) {
+    rows.push({
+      from: 'Family Eagle (Couple + 2× Eagle kids)',
+      to: 'Family Golden (Couple + 2× Golden kids)',
+      feeGap: famGoldenFee - famEagleFee,
+      note: ebNote,
+      items: buildBreakEvenItems(famGoldenFee - famEagleFee, cfg.rates.eagle, cfg.rates.golden),
+    });
+  }
+
+  if (cfg.freedomAllowsFreedomAddOn && famFreedomFee > famGoldenFee) {
+    rows.push({
+      from: 'Family Golden (Couple + 2× Golden kids)',
+      to: 'Family Freedom (Couple + 2× Freedom kids)',
+      feeGap: famFreedomFee - famGoldenFee,
+      note: ebNote,
+      items: buildBreakEvenItems(famFreedomFee - famGoldenFee, cfg.rates.golden, cfg.rates.freedom),
+    });
+  }
+
+  rows.push(
     {
       from: 'Individual Daily',
       to: 'Individual Eagle',
@@ -1050,7 +1118,7 @@ export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
       feeGap: kidEagleToGolden,
       items: buildBreakEvenItems(kidEagleToGolden, cfg.rates.eagle, cfg.rates.golden),
     },
-  ];
+  );
 
   if (cfg.freedomAllowsFreedomAddOn && kidGoldenToFreedom > 0) {
     rows.push({
@@ -1062,4 +1130,114 @@ export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
   }
 
   return rows;
+}
+
+function effectiveAdultRates(combo: Combo, cfg: PricingConfig) {
+  const tier = combo.adults.tiers[0];
+  const r = cfg.rates[tier];
+  const dEv = tier === 'daily' && combo.gopbMember ? cfg.gopb.dailyEventDiscount : 0;
+  const dCr = tier === 'daily' && combo.gopbMember ? cfg.gopb.dailyCourtDiscount : 0;
+  return {
+    opOut: r.opOut,
+    opIn: r.opIn,
+    crOut: Math.max(0, r.crOut - dCr),
+    crIn: Math.max(0, r.crIn - dCr),
+    evOut: Math.max(0, r.evOut - dEv),
+    evIn: Math.max(0, r.evIn - dEv),
+  };
+}
+
+/**
+ * Head-to-head break-even comparison between any two plans in `sim` (for example,
+ * Couple Eagle + Eagle kids vs Couple Freedom + Freedom kids).
+ */
+export function headToHeadBreakEven(
+  sim: SimResult,
+  idxA: number,
+  idxB: number,
+  cfg: PricingConfig,
+): HeadToHeadComparison {
+  const C = sim.combos.length;
+  const N = sim.iterations;
+  const comboA = sim.combos[idxA]!;
+  const comboB = sim.combos[idxB]!;
+
+  const arrA = new Float64Array(N);
+  const arrB = new Float64Array(N);
+  let sumA = 0;
+  let sumB = 0;
+  let aWins = 0;
+  let bWins = 0;
+  let ties = 0;
+
+  for (let i = 0; i < N; i++) {
+    const ca = sim.costs[i * C + idxA]!;
+    const cb = sim.costs[i * C + idxB]!;
+    arrA[i] = ca;
+    arrB[i] = cb;
+    sumA += ca;
+    sumB += cb;
+    if (ca < cb - 1e-6) aWins++;
+    else if (cb < ca - 1e-6) bWins++;
+    else ties++;
+  }
+
+  arrA.sort();
+  arrB.sort();
+  const meanA = sumA / N;
+  const meanB = sumB / N;
+  const p90A = percentile(arrA, 0.9);
+  const p90B = percentile(arrB, 0.9);
+
+  const feeGap = comboB.fixedCost - comboA.fixedCost;
+  const netGapMean = meanB - meanA;
+  const varA = Math.max(0, meanA - comboA.fixedCost);
+  const varB = Math.max(0, meanB - comboB.fixedCost);
+  const variableSavingsMean = varA - varB;
+
+  const extraPlayPctToFlip =
+    netGapMean > 0 && variableSavingsMean > 0.01 ? netGapMean / variableSavingsMean : null;
+
+  // Compute per-activity break-even thresholds using the adult tier rates of A vs B.
+  const rA = effectiveAdultRates(comboA, cfg);
+  const rB = effectiveAdultRates(comboB, cfg);
+  const pairs: Array<[string, number]> = [
+    ['Outdoor open play (player-sessions)', rA.opOut - rB.opOut],
+    ['Indoor open play (player-sessions)', rA.opIn - rB.opIn],
+    ['Outdoor court (per-person hrs)', rA.crOut - rB.crOut],
+    ['Indoor court (per-person hrs)', rA.crIn - rB.crIn],
+    ['Outdoor club events (player-events)', rA.evOut - rB.evOut],
+    ['Indoor club events (player-events)', rA.evIn - rB.evIn],
+  ];
+
+  const items: HeadToHeadItem[] = [];
+  if (feeGap > 0) {
+    for (const [activity, diff] of pairs) {
+      if (diff > 0) {
+        items.push({
+          activity,
+          ratePerUnitSaved: diff,
+          fullUnitsToBreakEven: feeGap / diff,
+          extraUnitsFromModeled: netGapMean > 0 ? netGapMean / diff : 0,
+        });
+      }
+    }
+  }
+
+  return {
+    comboA,
+    comboB,
+    meanA,
+    meanB,
+    p90A,
+    p90B,
+    aWinShare: aWins / N,
+    bWinShare: bWins / N,
+    tieShare: ties / N,
+    feeGap,
+    netGapMean,
+    variableSavingsMean,
+    extraPlayPctToFlip,
+    items,
+  };
 }

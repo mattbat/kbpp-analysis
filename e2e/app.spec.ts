@@ -45,6 +45,14 @@ test.describe('KBPP Membership Analyzer E2E', () => {
     await expect(compareTbl).toContainText('Couple Golden Eagle');
     await expect(compareTbl).toContainText('Couple Freedom Eagle');
 
+    // Head-to-head break-even comparator defaults to Family Eagle vs Family Freedom (+$1,230/yr)
+    const h2hBox = page.getByTestId('be-head-to-head');
+    await expect(h2hBox).toBeVisible();
+    await expect(h2hBox).toContainText('+$1,230/yr');
+    await expect(page.getByTestId('tbl-h2h')).toBeVisible();
+    await expect(page.getByTestId('tbl-breakeven')).toContainText('Family Eagle');
+    await expect(page.getByTestId('tbl-breakeven')).toContainText('Family Freedom');
+
     // Toggle to Mixed (household), Mixed (A1 / A2), and back to Simple
     await page.getByTestId('btn-view-household').click();
     await expect(page.getByTestId('btn-view-household')).toHaveAttribute('aria-pressed', 'true');

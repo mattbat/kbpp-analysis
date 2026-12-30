@@ -454,6 +454,36 @@ a {
   line-height: 1.5;
 }
 
+.h2h-box {
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem;
+}
+
+.h2h-selects {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+}
+
+@media (min-width: 680px) {
+  .h2h-selects {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.muted-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.best-text {
+  color: var(--accent2);
+  font-weight: 700;
+}
+
 .person-name-input:focus {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

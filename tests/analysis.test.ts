@@ -8,6 +8,7 @@ import {
   compareToAllYouCanPlayCap,
   filterSimResult,
   groupAnalysisByHousehold,
+  headToHeadBreakEven,
   histogram,
   meanBreakdown,
   percentile,
@@ -173,8 +174,27 @@ describe('analysis', () => {
     expect(counts.reduce((a, b) => a + b, 0)).toBe(vals.length);
   });
 
-  it('computes break-even Eagle -> Golden indoor open play = 100 ($300 / $3)', () => {
+  it('computes break-even Eagle -> Golden indoor open play = 100 and Family Eagle -> Family Freedom = $1,230', () => {
     const rows = breakEvens(DEFAULT_PRICING);
+    const famEF = rows.find(
+      (r) =>
+        r.from === 'Family Eagle (Couple + 2× Eagle kids)' &&
+        r.to === 'Family Freedom (Couple + 2× Freedom kids)',
+    )!;
+    expect(famEF.feeGap).toBe(1230);
+    expect(famEF.items.find((i) => i.activity.includes('Indoor open play'))!.unitsToBreakEven).toBeCloseTo(
+      410,
+      10,
+    );
+    expect(famEF.items.find((i) => i.activity.includes('Indoor court'))!.unitsToBreakEven).toBeCloseTo(
+      615,
+      10,
+    );
+    expect(famEF.items.find((i) => i.activity.includes('Indoor club events'))!.unitsToBreakEven).toBeCloseTo(
+      246,
+      10,
+    );
+
     const indEagleGolden = rows.find(
       (r) => r.from === 'Individual Eagle' && r.to === 'Individual Golden Eagle',
     )!;
@@ -186,6 +206,25 @@ describe('analysis', () => {
       (r) => r.from === 'Kid Golden add-on' && r.to === 'Kid Freedom add-on',
     )!;
     expect(kidGoldenFreedom.feeGap).toBe(50);
+
+    // Head-to-head break-even comparison between Family Eagle and Family Freedom
+    const s = { ...DEFAULT_SETTINGS, iterations: 400 };
+    const simpleSim = filterSimResult(simulate(DEFAULT_INPUT, s, DEFAULT_PRICING), isSimpleCombo);
+    const idxA = simpleSim.combos.findIndex(
+      (c) => c.id === 'couple-eagle|k1-eagleAddOn|k2-eagleAddOn|gopb-0',
+    );
+    const idxB = simpleSim.combos.findIndex(
+      (c) => c.id === 'couple-freedom|k1-freedomAddOn|k2-freedomAddOn|gopb-0',
+    );
+    const h2h = headToHeadBreakEven(simpleSim, idxA, idxB, DEFAULT_PRICING);
+    expect(h2h.feeGap).toBe(1230);
+    expect(h2h.aWinShare + h2h.bWinShare + h2h.tieShare).toBeCloseTo(1, 10);
+    expect(h2h.netGapMean).toBeCloseTo(h2h.meanB - h2h.meanA, 6);
+    const opInItem = h2h.items.find((i) => i.activity.includes('Indoor open play'))!;
+    expect(opInItem.fullUnitsToBreakEven).toBeCloseTo(410, 6);
+    if (h2h.netGapMean > 0) {
+      expect(opInItem.extraUnitsFromModeled).toBeCloseTo(h2h.netGapMean / 3, 6);
+    }
   });
 
   it('sensitivity returns sorted swings in both separate and grouped modes', () => {

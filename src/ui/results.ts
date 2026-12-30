@@ -6,6 +6,7 @@ import {
   compareToAllYouCanPlayCap,
   filterSimResult,
   groupAnalysisByHousehold,
+  headToHeadBreakEven,
   meanBreakdown,
   sensitivity,
   tierDriversComparison,
@@ -13,6 +14,7 @@ import {
   type BreakEvenRow,
   type CapComparison,
   type DetailedBreakdown,
+  type HeadToHeadComparison,
   type HouseholdAnalysis,
   type PersonBreakdown,
   type SensitivityRow,
@@ -569,7 +571,117 @@ function renderPeopleBreakdown(
   `;
 }
 
-function renderBreakEvens(rows: BreakEvenRow[]): string {
+function renderHeadToHeadBody(h2h: HeadToHeadComparison): string {
+  if (h2h.comboA.id === h2h.comboB.id) {
+    return `<p class="section-desc" style="margin: 0.5rem 0 0;">Select two different plans above to compare them head-to-head.</p>`;
+  }
+
+  const gapSign = h2h.feeGap >= 0 ? '+' : '-';
+  const absFeeGap = Math.abs(h2h.feeGap);
+  const absNetGap = Math.abs(h2h.netGapMean);
+
+  let summaryHtml: string;
+  if (h2h.feeGap <= 0) {
+    summaryHtml = `<strong>${escapeHtml(h2h.comboB.label)}</strong> already has a lower or equal fixed cost than <strong>${escapeHtml(h2h.comboA.label)}</strong>. Swap Plan A and Plan B to see upgrade break-even thresholds.`;
+  } else if (h2h.netGapMean <= 0) {
+    summaryHtml = `At your modeled play, <strong>${escapeHtml(h2h.comboB.label)}</strong> already saves <strong>${fmtMoney(absNetGap)}/yr</strong> on average vs <strong>${escapeHtml(h2h.comboA.label)}</strong> (winning <strong>${fmtPct(h2h.bWinShare)}</strong> of simulated years head-to-head).`;
+  } else {
+    const mixNote =
+      h2h.extraPlayPctToFlip !== null
+        ? ` — roughly <strong>+${Math.round(h2h.extraPlayPctToFlip * 100)}% more play</strong> at your current activity mix, or any single item below`
+        : '';
+    summaryHtml = `On top of your modeled play, <strong>${escapeHtml(h2h.comboB.label)}</strong> still needs <strong>${fmtMoney(h2h.netGapMean)}/yr (${fmtMoney(h2h.netGapMean / 12)}/mo)</strong> in extra usage to break even against <strong>${escapeHtml(h2h.comboA.label)}</strong>${mixNote}.`;
+  }
+
+  const tableHtml =
+    h2h.items.length > 0
+      ? `
+      <div class="table-wrap" style="margin-top: 0.7rem;">
+        <table class="data-table" data-testid="tbl-h2h">
+          <thead>
+            <tr>
+              <th>Activity</th>
+              <th>Saves / unit</th>
+              <th>Full gap (from 0)</th>
+              <th>Extra above modeled play</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${h2h.items
+              .map((it) => {
+                const isCourt = it.activity.toLowerCase().includes('court');
+                const fullNote = isCourt
+                  ? ` <span class="muted-sub">(${fmtNum(it.fullUnitsToBreakEven / 4, 0)} 4p hrs)</span>`
+                  : ` <span class="muted-sub">(${fmtNum(it.fullUnitsToBreakEven / 52, 1)}/wk)</span>`;
+                const extraCell =
+                  h2h.netGapMean <= 0
+                    ? `<span class="best-text">Already broken even</span>`
+                    : `${fmtNum(it.extraUnitsFromModeled, 1)}${
+                        isCourt
+                          ? ` <span class="muted-sub">(${fmtNum(it.extraUnitsFromModeled / 4, 1)} 4p hrs)</span>`
+                          : ` <span class="muted-sub">(${fmtNum(it.extraUnitsFromModeled / 52, 1)}/wk)</span>`
+                      }`;
+                return `
+                  <tr>
+                    <td>${escapeHtml(it.activity)}</td>
+                    <td>$${fmtNum(it.ratePerUnitSaved, 2)}</td>
+                    <td><strong>${fmtNum(it.fullUnitsToBreakEven, 1)}</strong>${fullNote}</td>
+                    <td>${extraCell}</td>
+                  </tr>
+                `;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `
+      : '';
+
+  return `
+    <div class="rec-metrics" style="margin-top: 0.75rem;">
+      <div class="metric-box">
+        <div class="metric-label">Head-to-head win %</div>
+        <div class="metric-value" style="font-size: 1rem;">A ${fmtPct(h2h.aWinShare)} · B ${fmtPct(h2h.bWinShare)}</div>
+        <div class="metric-sub">${h2h.tieShare > 0.001 ? `Ties: ${fmtPct(h2h.tieShare)}` : 'Across all simulated years'}</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-label">Fixed-fee jump (A → B)</div>
+        <div class="metric-value">${gapSign}${fmtMoney(absFeeGap)}/yr</div>
+        <div class="metric-sub">${gapSign}${fmtMoney(absFeeGap / 12)}/mo</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-label">Expected annual cost</div>
+        <div class="metric-value" style="font-size: 1rem;">A ${fmtMoney(h2h.meanA)} vs B ${fmtMoney(h2h.meanB)}</div>
+        <div class="metric-sub">P90: A ${fmtMoney(h2h.p90A)} vs B ${fmtMoney(h2h.p90B)}</div>
+      </div>
+    </div>
+    <p class="driver-headline" style="margin: 0.65rem 0 0;">${summaryHtml}</p>
+    ${tableHtml}
+  `;
+}
+
+function renderBreakEvens(
+  rows: BreakEvenRow[],
+  simpleSim: SimResult,
+  defaultIdxA: number,
+  defaultIdxB: number,
+  cfg: PricingConfig,
+): string {
+  const optionsA = simpleSim.combos
+    .map(
+      (c, i) =>
+        `<option value="${i}"${i === defaultIdxA ? ' selected' : ''}>${escapeHtml(c.label)} (${fmtMoney(c.fixedCost)}/yr)</option>`,
+    )
+    .join('');
+  const optionsB = simpleSim.combos
+    .map(
+      (c, i) =>
+        `<option value="${i}"${i === defaultIdxB ? ' selected' : ''}>${escapeHtml(c.label)} (${fmtMoney(c.fixedCost)}/yr)</option>`,
+    )
+    .join('');
+
+  const initialH2H = headToHeadBreakEven(simpleSim, defaultIdxA, defaultIdxB, cfg);
+
   const cards = rows
     .map(
       (row) => `
@@ -594,8 +706,31 @@ function renderBreakEvens(rows: BreakEvenRow[]): string {
 
   return `
     <section class="panel">
-      <h2>Break-even thresholds</h2>
-      <p class="section-desc">How many units of a single activity it takes to recover the annual fee jump between tiers.</p>
+      <h2>Break-even analysis</h2>
+      <p class="section-desc">Compare any two plans head-to-head against your simulated year, or inspect static tier-jump thresholds below.</p>
+
+      <div class="h2h-box" data-testid="be-head-to-head">
+        <h3>Head-to-head plan comparison</h3>
+        <div class="h2h-selects">
+          <div class="field-group">
+            <label for="sel-be-plan-a">Plan A (baseline)</label>
+            <select id="sel-be-plan-a" class="select-input" data-testid="sel-be-plan-a">
+              ${optionsA}
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="sel-be-plan-b">Plan B (upgrade)</label>
+            <select id="sel-be-plan-b" class="select-input" data-testid="sel-be-plan-b">
+              ${optionsB}
+            </select>
+          </div>
+        </div>
+        <div data-testid="be-h2h-body">
+          ${renderHeadToHeadBody(initialH2H)}
+        </div>
+      </div>
+
+      <h3 style="margin: 1rem 0 0.5rem;">Static break-even thresholds (from zero play)</h3>
       <div class="be-list" data-testid="tbl-breakeven">
         ${cards}
       </div>
@@ -912,6 +1047,21 @@ export function renderResults(
   const capComparison = compareToAllYouCanPlayCap(activeSim, recommended.repIndex);
   const beRows = breakEvens(cfg);
 
+  // Default head-to-head plans: Family Eagle (Couple Eagle + 2× Eagle kids) vs Family Freedom (Couple Freedom + 2× Freedom kids)
+  const defaultIdxA = Math.max(
+    0,
+    simpleSim.combos.findIndex((c) => c.id === 'couple-eagle|k1-eagleAddOn|k2-eagleAddOn|gopb-0'),
+  );
+  let defaultIdxB = simpleSim.combos.findIndex(
+    (c) => c.id === 'couple-freedom|k1-freedomAddOn|k2-freedomAddOn|gopb-0',
+  );
+  if (defaultIdxB < 0) {
+    defaultIdxB = simpleSim.combos.findIndex(
+      (c) => c.id === 'couple-freedom|k1-goldenAddOn|k2-goldenAddOn|gopb-0',
+    );
+  }
+  if (defaultIdxB < 0) defaultIdxB = simpleSim.combos.length - 1;
+
   root.innerHTML = `
     <div class="results-stack">
       ${renderViewToggle(viewMode, simpleSim.combos.length, household.groups.length, sim.combos.length)}
@@ -961,7 +1111,7 @@ export function renderResults(
         <ul class="tornado-flips" data-tornado-flips hidden></ul>
       </section>
 
-      ${renderBreakEvens(beRows)}
+      ${renderBreakEvens(beRows, simpleSim, defaultIdxA, defaultIdxB, cfg)}
 
       ${renderConsiderations(activeSim, rows, cfg, beRows)}
 
@@ -990,6 +1140,20 @@ export function renderResults(
   root.querySelector<HTMLButtonElement>('[data-testid="btn-view-detailed"]')?.addEventListener('click', () => {
     if (viewMode !== 'detailed') onChangeViewMode('detailed');
   });
+
+  // Wire up interactive head-to-head break-even plan dropdowns
+  const selA = root.querySelector<HTMLSelectElement>('[data-testid="sel-be-plan-a"]');
+  const selB = root.querySelector<HTMLSelectElement>('[data-testid="sel-be-plan-b"]');
+  const h2hBody = root.querySelector<HTMLElement>('[data-testid="be-h2h-body"]');
+  const updateH2H = () => {
+    if (!selA || !selB || !h2hBody) return;
+    const idxA = Number(selA.value);
+    const idxB = Number(selB.value);
+    const h2h = headToHeadBreakEven(simpleSim, idxA, idxB, cfg);
+    h2hBody.innerHTML = renderHeadToHeadBody(h2h);
+  };
+  selA?.addEventListener('change', updateH2H);
+  selB?.addEventListener('change', updateH2H);
 
   const chartRows: ChartPlanRow[] = rows.map((r) => ({
     label: r.label,

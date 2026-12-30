@@ -1,7 +1,9 @@
 import { cloneInput } from './defaults.ts';
 import {
   adultSetupFee,
-  bookerTierFor,
+  coupleFreeEvents,
+  earlyBirdAnnualFactor,
+  individualFreeEvents,
   isSimpleCombo,
   KID_RATE_TIER,
   kidOptionFee,
@@ -490,6 +492,24 @@ export function meanBreakdown(
   };
 }
 
+function subtractFreeEventCredit(
+  evOut: number,
+  evIn: number,
+  rateOut: number,
+  rateIn: number,
+  freeCount: number,
+): { outSaved: number; inSaved: number } {
+  if (freeCount <= 0) return { outSaved: 0, inSaved: 0 };
+  if (rateIn >= rateOut) {
+    const usedIn = Math.min(evIn, freeCount);
+    const usedOut = Math.min(evOut, freeCount - usedIn);
+    return { outSaved: usedOut * rateOut, inSaved: usedIn * rateIn };
+  }
+  const usedOut = Math.min(evOut, freeCount);
+  const usedIn = Math.min(evIn, freeCount - usedOut);
+  return { outSaved: usedOut * rateOut, inSaved: usedIn * rateIn };
+}
+
 /**
  * Replays the deterministic seeded simulation for one combo to compute exact mean
  * costs broken down by activity (Open Play, Club Events, Court Hours) and Indoor vs Outdoor.
@@ -508,19 +528,16 @@ export function activityBreakdown(
   const rng = mulberry32(s.seed);
   const N = s.iterations;
 
-  const bookerTier = bookerTierFor(combo.adults);
-  const disc = (tier: Tier): number =>
-    tier === 'daily' && combo.gopbMember ? cfg.gopb.dailyDiscount : 0;
+  const evDisc = (tier: Tier): number =>
+    tier === 'daily' && combo.gopbMember ? cfg.gopb.dailyEventDiscount : 0;
+  const crDisc = (tier: Tier): number =>
+    tier === 'daily' && combo.gopbMember ? cfg.gopb.dailyCourtDiscount : 0;
   const personTiers: [Tier, Tier, Tier, Tier] = [
     combo.adults.tiers[0],
     combo.adults.tiers[1],
     KID_RATE_TIER[combo.kids[0]],
     KID_RATE_TIER[combo.kids[1]],
   ];
-  const rb = cfg.rates[bookerTier];
-  const db = disc(bookerTier);
-  const crOutRate = Math.max(0, rb.crOut - db);
-  const crInRate = Math.max(0, rb.crIn - db);
 
   let opOutSum = 0;
   let opInSum = 0;
@@ -531,29 +548,65 @@ export function activityBreakdown(
 
   for (let iter = 0; iter < N; iter++) {
     const year = sampleYear(samplers, L, rng, s.kidsOnlyWithParent);
-    let hOut = 0;
-    let hIn = 0;
+    let a0EvOut = 0;
+    let a0EvIn = 0;
+    let a1EvOut = 0;
+    let a1EvIn = 0;
 
     for (let i = 0; i < 4; i++) {
       const py = year[i]!;
       const tier = personTiers[i]!;
       const r = cfg.rates[tier];
-      const d = disc(tier);
+      const dEv = evDisc(tier);
+      const dCr = crDisc(tier);
 
       const op = splitIndoor(py.openPlay, py.indoorPct);
       const ev = splitIndoor(py.events, py.indoorPct);
       const ct = splitIndoor(py.courtHours, py.indoorPct);
 
+      if (i === 0) {
+        a0EvOut = ev.outside;
+        a0EvIn = ev.inside;
+      } else if (i === 1) {
+        a1EvOut = ev.outside;
+        a1EvIn = ev.inside;
+      }
+
+      const effEvOut = Math.max(0, r.evOut - dEv);
+      const effEvIn = Math.max(0, r.evIn - dEv);
+
       opOutSum += op.outside * r.opOut;
       opInSum += op.inside * r.opIn;
-      evOutSum += ev.outside * Math.max(0, r.evOut - d);
-      evInSum += ev.inside * Math.max(0, r.evIn - d);
-      hOut += ct.outside;
-      hIn += ct.inside;
+      evOutSum += ev.outside * effEvOut;
+      evInSum += ev.inside * effEvIn;
+
+      if (i < 2 && combo.adults.kind === 'individual') {
+        const freeEv = individualFreeEvents(tier, cfg);
+        const saved = subtractFreeEventCredit(ev.outside, ev.inside, effEvOut, effEvIn, freeEv);
+        evOutSum -= saved.outSaved;
+        evInSum -= saved.inSaved;
+      }
+
+      crOutSum += ct.outside * Math.max(0, r.crOut - dCr);
+      crInSum += ct.inside * Math.max(0, r.crIn - dCr);
     }
 
-    crOutSum += hOut * crOutRate;
-    crInSum += hIn * crInRate;
+    if (combo.adults.kind === 'couple' && cfg.earlyBird.enabled) {
+      const tier = combo.adults.tiers[0];
+      const freeEv = coupleFreeEvents(tier, cfg);
+      if (freeEv > 0) {
+        const r = cfg.rates[tier];
+        const saved = subtractFreeEventCredit(
+          a0EvOut + a1EvOut,
+          a0EvIn + a1EvIn,
+          r.evOut,
+          r.evIn,
+          freeEv,
+        );
+        evOutSum -= saved.outSaved;
+        evInSum -= saved.inSaved;
+      }
+    }
   }
 
   const fixedAdults = adultSetupFee(combo.adults, cfg);
@@ -870,7 +923,7 @@ export function sensitivity(
 
       const lowInput = cloneInput(input);
       lowInput[target.person]![param] = { min: range.min, mode: range.min, max: range.min };
-      if (target.pairWith !== undefined && param !== 'courtHours') {
+      if (target.pairWith !== undefined) {
         lowInput[target.pairWith]![param] = { min: range.min, mode: range.min, max: range.min };
       }
       const rawLow = simulate(lowInput, sensSettings, cfg);
@@ -879,7 +932,7 @@ export function sensitivity(
 
       const highInput = cloneInput(input);
       highInput[target.person]![param] = { min: range.max, mode: range.max, max: range.max };
-      if (target.pairWith !== undefined && param !== 'courtHours') {
+      if (target.pairWith !== undefined) {
         highInput[target.pairWith]![param] = { min: range.max, mode: range.max, max: range.max };
       }
       const rawHigh = simulate(highInput, sensSettings, cfg);
@@ -911,8 +964,8 @@ function buildBreakEvenItems(
   const pairs: Array<[string, number]> = [
     ['Outdoor open play (sessions)', fromRates.opOut - toRates.opOut],
     ['Indoor open play (sessions)', fromRates.opIn - toRates.opIn],
-    ['Outdoor court (hrs)', fromRates.crOut - toRates.crOut],
-    ['Indoor court (hrs)', fromRates.crIn - toRates.crIn],
+    ['Outdoor court (per-person hrs)', fromRates.crOut - toRates.crOut],
+    ['Indoor court (per-person hrs)', fromRates.crIn - toRates.crIn],
     ['Outdoor club events', fromRates.evOut - toRates.evOut],
     ['Indoor club events', fromRates.evIn - toRates.evIn],
   ];
@@ -931,32 +984,35 @@ function buildBreakEvenItems(
 }
 
 export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
-  const d = cfg.gopb.keep ? cfg.gopb.dailyDiscount : 0;
+  const dEv = cfg.gopb.keep ? cfg.gopb.dailyEventDiscount : 0;
+  const dCr = cfg.gopb.keep ? cfg.gopb.dailyCourtDiscount : 0;
+  const factor = earlyBirdAnnualFactor(cfg);
   const dailyEffective = {
     opOut: cfg.rates.daily.opOut,
     opIn: cfg.rates.daily.opIn,
-    crOut: Math.max(0, cfg.rates.daily.crOut - d),
-    crIn: Math.max(0, cfg.rates.daily.crIn - d),
-    evOut: Math.max(0, cfg.rates.daily.evOut - d),
-    evIn: Math.max(0, cfg.rates.daily.evIn - d),
+    crOut: Math.max(0, cfg.rates.daily.crOut - dCr),
+    crIn: Math.max(0, cfg.rates.daily.crIn - dCr),
+    evOut: Math.max(0, cfg.rates.daily.evOut - dEv),
+    evIn: Math.max(0, cfg.rates.daily.evIn - dEv),
   };
 
-  const indDailyToEagle = cfg.individualFee.eagle - cfg.individualFee.daily;
-  const indEagleToGolden = cfg.individualFee.golden - cfg.individualFee.eagle;
-  const indGoldenToFreedom = cfg.individualFee.freedom - cfg.individualFee.golden;
-  const cplEagleToGolden = cfg.coupleFee.golden - cfg.coupleFee.eagle;
-  const cplGoldenToFreedom = cfg.coupleFee.freedom - cfg.coupleFee.golden;
-  const kidEagleToGolden = cfg.kidFee.goldenAddOn - cfg.kidFee.eagleAddOn;
+  const indDailyToEagle = (cfg.individualFee.eagle - cfg.individualFee.daily) * factor;
+  const indEagleToGolden = (cfg.individualFee.golden - cfg.individualFee.eagle) * factor;
+  const indGoldenToFreedom = (cfg.individualFee.freedom - cfg.individualFee.golden) * factor;
+  const cplEagleToGolden = (cfg.coupleFee.golden - cfg.coupleFee.eagle) * factor;
+  const cplGoldenToFreedom = (cfg.coupleFee.freedom - cfg.coupleFee.golden) * factor;
+  const kidEagleToGolden = (cfg.kidFee.goldenAddOn - cfg.kidFee.eagleAddOn) * factor;
+  const kidGoldenToFreedom = (cfg.kidFee.freedomAddOn - cfg.kidFee.goldenAddOn) * factor;
 
   const waiveDesc =
     cfg.gopb.coveredRule === 'allPaidAdults'
       ? 'Moving both adults off Daily'
       : 'Moving at least one adult off Daily';
   const gopbNote = cfg.gopb.keep
-    ? `Daily event & court rates include $${cfg.gopb.dailyDiscount} GOPB discount. ${waiveDesc} also waives the $${cfg.gopb.familyFee} GOPB family fee.`
+    ? `Daily rates include GOPB discounts ($${cfg.gopb.dailyEventDiscount} events, $${cfg.gopb.dailyCourtDiscount.toFixed(2)}/hr courts). ${waiveDesc} also waives the $${cfg.gopb.familyFee} GOPB family fee.`
     : undefined;
 
-  return [
+  const rows: BreakEvenRow[] = [
     {
       from: 'Individual Daily',
       to: 'Individual Eagle',
@@ -995,4 +1051,15 @@ export function breakEvens(cfg: PricingConfig): BreakEvenRow[] {
       items: buildBreakEvenItems(kidEagleToGolden, cfg.rates.eagle, cfg.rates.golden),
     },
   ];
+
+  if (cfg.freedomAllowsFreedomAddOn && kidGoldenToFreedom > 0) {
+    rows.push({
+      from: 'Kid Golden add-on',
+      to: 'Kid Freedom add-on',
+      feeGap: kidGoldenToFreedom,
+      items: buildBreakEvenItems(kidGoldenToFreedom, cfg.rates.golden, cfg.rates.freedom),
+    });
+  }
+
+  return rows;
 }

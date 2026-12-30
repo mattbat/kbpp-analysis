@@ -79,25 +79,25 @@ function getParamMeta(
   if (param === 'courtHours') {
     if (groupMode === 'adultsTogether') {
       return {
-        label: 'Court hours booked / yr (couple total)',
+        label: 'Reserved court hours / yr (per adult)',
         isCount: true,
         helper:
-          'Count each court booking once for the couple (not per person). Priced at the top-tier adult rate.',
+          'Hours each adult plays on reserved courts. Each player on a court pays their own membership\'s per-person hourly rate (full court ÷ 4).',
       };
     }
     if (groupMode === 'kidsTogether') {
       return {
-        label: 'Court hours booked / yr (kids total)',
+        label: 'Reserved court hours / yr (per kid)',
         isCount: true,
         helper:
-          'Only count court hours booked separately from the parents. Priced at the top-tier adult rate.',
+          'Hours each kid plays on reserved courts. Each kid pays their own tier\'s per-person hourly rate (full court ÷ 4).',
       };
     }
     return {
-      label: 'Court hours booked / yr',
+      label: 'Reserved court hours / yr',
       isCount: true,
       helper:
-        'Court time is booked by the top-tier adult. Count each court booking once for the household.',
+        'Hours this person plays on reserved courts. Each player on a court pays their own membership\'s per-person hourly rate (full court ÷ 4).',
     };
   }
   const suffix =
@@ -513,6 +513,15 @@ export function createForm(
           <span>I'll keep my GOPB family membership (<span data-lbl-gopb-fee>$${state.pricing.gopb.familyFee}</span>) regardless</span>
         </label>
 
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="chk-early-bird"
+            ${state.pricing.earlyBird.enabled ? 'checked' : ''}
+          />
+          <span>Apply Phase 1 Early Bird perks (14 mo for price of 12 + free club events)</span>
+        </label>
+
         <div class="error-banner" data-testid="err-correlation" hidden></div>
       </section>
 
@@ -551,7 +560,7 @@ export function createForm(
       <details class="panel" data-testid="adv-pricing" style="margin-top: 1rem;">
         <summary>Advanced pricing</summary>
         <div class="details-body">
-          <div class="adv-subhead">Per-use rates (USD)</div>
+          <div class="adv-subhead">Per-person usage rates (USD; courts are per player/hr)</div>
           <div class="table-wrap">
             <table class="pricing-edit-table">
               <thead>
@@ -592,15 +601,43 @@ export function createForm(
             </div>
           </div>
 
-          <div class="adv-subhead">GOPB & add-on rules</div>
+          <div class="adv-subhead">GOPB &amp; add-on rules</div>
           <div class="adv-grid">
             <div class="field-group">
               <label for="gopb-fee">GOPB family fee ($/yr)</label>
               <input id="gopb-fee" class="num-input" type="number" inputmode="decimal" min="0" step="any" value="${state.pricing.gopb.familyFee}" data-gopb-field="familyFee" />
             </div>
             <div class="field-group">
-              <label for="gopb-disc">GOPB Daily discount ($)</label>
-              <input id="gopb-disc" class="num-input" type="number" inputmode="decimal" min="0" step="any" value="${state.pricing.gopb.dailyDiscount}" data-gopb-field="dailyDiscount" />
+              <label for="gopb-ev-disc">GOPB Daily event disc. ($)</label>
+              <input id="gopb-ev-disc" class="num-input" type="number" inputmode="decimal" min="0" step="any" value="${state.pricing.gopb.dailyEventDiscount}" data-gopb-field="dailyEventDiscount" />
+            </div>
+            <div class="field-group">
+              <label for="gopb-cr-disc">GOPB Daily court disc. ($/hr)</label>
+              <input id="gopb-cr-disc" class="num-input" type="number" inputmode="decimal" min="0" step="any" value="${state.pricing.gopb.dailyCourtDiscount}" data-gopb-field="dailyCourtDiscount" />
+            </div>
+          </div>
+
+          <div class="adv-subhead">Phase 1 Early Bird perks (when toggled on)</div>
+          <div class="adv-grid">
+            <div class="field-group">
+              <label for="eb-bonus-mo">Bonus months</label>
+              <input id="eb-bonus-mo" class="num-input" type="number" inputmode="decimal" min="0" step="1" value="${state.pricing.earlyBird.bonusMonths}" data-eb-field="bonusMonths" />
+            </div>
+            <div class="field-group">
+              <label for="eb-ev-ei">Eagle Indiv free events</label>
+              <input id="eb-ev-ei" class="num-input" type="number" inputmode="decimal" min="0" step="1" value="${state.pricing.earlyBird.freeEvents.eagleInd}" data-eb-ev="eagleInd" />
+            </div>
+            <div class="field-group">
+              <label for="eb-ev-ec">Eagle Couple free events</label>
+              <input id="eb-ev-ec" class="num-input" type="number" inputmode="decimal" min="0" step="1" value="${state.pricing.earlyBird.freeEvents.eagleCouple}" data-eb-ev="eagleCouple" />
+            </div>
+            <div class="field-group">
+              <label for="eb-ev-gi">Golden Indiv free events</label>
+              <input id="eb-ev-gi" class="num-input" type="number" inputmode="decimal" min="0" step="1" value="${state.pricing.earlyBird.freeEvents.goldenInd}" data-eb-ev="goldenInd" />
+            </div>
+            <div class="field-group">
+              <label for="eb-ev-gc">Golden Couple free events</label>
+              <input id="eb-ev-gc" class="num-input" type="number" inputmode="decimal" min="0" step="1" value="${state.pricing.earlyBird.freeEvents.goldenCouple}" data-eb-ev="goldenCouple" />
             </div>
           </div>
 
@@ -904,6 +941,13 @@ export function createForm(
       callbacks.onChange();
     });
 
+    const chkEarlyBird = root.querySelector<HTMLInputElement>('[data-testid="chk-early-bird"]');
+    chkEarlyBird?.addEventListener('change', () => {
+      const state = getState();
+      state.pricing.earlyBird.enabled = chkEarlyBird.checked;
+      callbacks.onChange();
+    });
+
     // Saved scenarios & JSON export/import
     const inScenarioName = root.querySelector<HTMLInputElement>('[data-testid="in-scenario-name"]');
     const btnSaveScenario = root.querySelector<HTMLButtonElement>('[data-testid="btn-save-scenario"]');
@@ -1025,7 +1069,10 @@ export function createForm(
     root.querySelectorAll<HTMLInputElement>('[data-gopb-field]').forEach((el) => {
       el.addEventListener('input', () => {
         if (el.value.trim() === '') return;
-        const field = el.dataset.gopbField as 'familyFee' | 'dailyDiscount';
+        const field = el.dataset.gopbField as
+          | 'familyFee'
+          | 'dailyEventDiscount'
+          | 'dailyCourtDiscount';
         const val = Number(el.value);
         if (Number.isFinite(val) && val >= 0) {
           getState().pricing.gopb[field] = val;
@@ -1033,6 +1080,33 @@ export function createForm(
             const lbl = root.querySelector<HTMLElement>('[data-lbl-gopb-fee]');
             if (lbl) lbl.textContent = `$${val}`;
           }
+          callbacks.onChange();
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLInputElement>('[data-eb-field]').forEach((el) => {
+      el.addEventListener('input', () => {
+        if (el.value.trim() === '') return;
+        const val = Number(el.value);
+        if (Number.isFinite(val) && val >= 0) {
+          getState().pricing.earlyBird.bonusMonths = val;
+          callbacks.onChange();
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLInputElement>('[data-eb-ev]').forEach((el) => {
+      el.addEventListener('input', () => {
+        if (el.value.trim() === '') return;
+        const field = el.dataset.ebEv as
+          | 'eagleInd'
+          | 'eagleCouple'
+          | 'goldenInd'
+          | 'goldenCouple';
+        const val = Number(el.value);
+        if (Number.isFinite(val) && val >= 0) {
+          getState().pricing.earlyBird.freeEvents[field] = Math.round(val);
           callbacks.onChange();
         }
       });

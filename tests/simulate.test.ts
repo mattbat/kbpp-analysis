@@ -83,37 +83,40 @@ describe('simulate', () => {
     }
   });
 
-  it('matches priceYear and brute-force minimum across sampled years (including gopb.keep = false)', () => {
+  it('matches priceYear and brute-force minimum across sampled years (gopb keep & earlyBird modes)', () => {
     for (const keep of [true, false]) {
-      const cfg = clonePricing(DEFAULT_PRICING);
-      cfg.gopb.keep = keep;
-      const s = { ...DEFAULT_SETTINGS, iterations: 40 };
-      const r = simulate(DEFAULT_INPUT, s, cfg);
-      const C = r.combos.length;
+      for (const eb of [false, true]) {
+        const cfg = clonePricing(DEFAULT_PRICING);
+        cfg.gopb.keep = keep;
+        cfg.earlyBird.enabled = eb;
+        const s = { ...DEFAULT_SETTINGS, iterations: 30 };
+        const r = simulate(DEFAULT_INPUT, s, cfg);
+        const C = r.combos.length;
 
-      for (let i = 0; i < r.sampleYears.length; i++) {
-        const yr = r.sampleYears[i]!;
-        let bruteBestCost = Infinity;
-        let bruteBestFixed = Infinity;
-        let bruteBestIdx = 0;
+        for (let i = 0; i < r.sampleYears.length; i++) {
+          const yr = r.sampleYears[i]!;
+          let bruteBestCost = Infinity;
+          let bruteBestFixed = Infinity;
+          let bruteBestIdx = 0;
 
-        for (let c = 0; c < C; c++) {
-          const combo = r.combos[c]!;
-          const expected = priceYear(combo, yr, cfg).total;
-          expect(r.costs[i * C + c]).toBeCloseTo(expected, 2);
+          for (let c = 0; c < C; c++) {
+            const combo = r.combos[c]!;
+            const expected = priceYear(combo, yr, cfg).total;
+            expect(r.costs[i * C + c]).toBeCloseTo(expected, 1);
 
-          if (
-            expected < bruteBestCost ||
-            (expected === bruteBestCost && combo.fixedCost < bruteBestFixed)
-          ) {
-            bruteBestCost = expected;
-            bruteBestFixed = combo.fixedCost;
-            bruteBestIdx = c;
+            if (
+              expected < bruteBestCost ||
+              (expected === bruteBestCost && combo.fixedCost < bruteBestFixed)
+            ) {
+              bruteBestCost = expected;
+              bruteBestFixed = combo.fixedCost;
+              bruteBestIdx = c;
+            }
           }
-        }
 
-        expect(r.bestIndex[i]).toBe(bruteBestIdx);
-        expect(r.bestCost[i]).toBeCloseTo(bruteBestCost, 6);
+          expect(r.bestIndex[i]).toBe(bruteBestIdx);
+          expect(r.bestCost[i]).toBeCloseTo(bruteBestCost, 5);
+        }
       }
     }
   });

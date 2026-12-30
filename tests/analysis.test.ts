@@ -15,7 +15,7 @@ import {
   tierDriversComparison,
 } from '../src/analysis.ts';
 import { cloneInput, DEFAULT_INPUT, DEFAULT_SETTINGS } from '../src/defaults.ts';
-import { DEFAULT_PRICING, enumerateCombos, isSimpleCombo } from '../src/pricing.ts';
+import { clonePricing, DEFAULT_PRICING, enumerateCombos, isSimpleCombo } from '../src/pricing.ts';
 import { simulate } from '../src/simulate.ts';
 import { defaultState } from '../src/ui/state.ts';
 
@@ -123,7 +123,7 @@ describe('analysis', () => {
     expect(sRows.length).toBeGreaterThan(0);
   });
 
-  it('computes All-You-Can-Play Cap comparison and detailed activity price drivers', () => {
+  it('computes All-You-Can-Play Cap comparison and detailed activity price drivers (standard & Early Bird)', () => {
     const s = { ...DEFAULT_SETTINGS, iterations: 500 };
     const sim = simulate(DEFAULT_INPUT, s, DEFAULT_PRICING);
     const simpleSim = filterSimResult(sim, isSimpleCombo);
@@ -131,7 +131,7 @@ describe('analysis', () => {
 
     const cap = compareToAllYouCanPlayCap(simpleSim, simpleAnalysis.recommendedIndex)!;
     expect(cap).not.toBeNull();
-    expect(cap.capCost).toBe(2045);
+    expect(cap.capCost).toBe(2145);
     expect(cap.capCombo.id).toBe('couple-freedom|k1-freedomAddOn|k2-freedomAddOn|gopb-0');
     expect(cap.gapMean).toBeCloseTo(cap.capCost - cap.recMean, 6);
     expect(cap.probRecExceedsCap).toBeGreaterThanOrEqual(0);
@@ -154,7 +154,16 @@ describe('analysis', () => {
     expect(tiers.map((t) => t.tier)).toEqual(['daily', 'eagle', 'golden', 'freedom']);
     const freedomTier = tiers.find((t) => t.tier === 'freedom')!;
     expect(freedomTier.breakdown.usageTotal).toBe(0);
-    expect(freedomTier.breakdown.total).toBe(2045);
+    expect(freedomTier.breakdown.total).toBe(2145);
+
+    // Also verify activityBreakdown matches stats.mean when Phase 1 Early Bird is enabled
+    const ebCfg = clonePricing(DEFAULT_PRICING);
+    ebCfg.earlyBird.enabled = true;
+    const ebSim = filterSimResult(simulate(DEFAULT_INPUT, s, ebCfg), isSimpleCombo);
+    const ebA = analyze(ebSim);
+    const ebRec = ebSim.combos[ebA.recommendedIndex]!;
+    const ebBd = activityBreakdown(ebRec, DEFAULT_INPUT, s, ebCfg);
+    expect(ebBd.total).toBeCloseTo(ebA.stats[0]!.mean, 1);
   });
 
   it('histogram counts sum to N', () => {
@@ -164,14 +173,19 @@ describe('analysis', () => {
     expect(counts.reduce((a, b) => a + b, 0)).toBe(vals.length);
   });
 
-  it('computes break-even Eagle -> Golden indoor open play = 60', () => {
+  it('computes break-even Eagle -> Golden indoor open play = 100 ($300 / $3)', () => {
     const rows = breakEvens(DEFAULT_PRICING);
     const indEagleGolden = rows.find(
       (r) => r.from === 'Individual Eagle' && r.to === 'Individual Golden Eagle',
     )!;
     expect(indEagleGolden.feeGap).toBe(300);
     const indoorOp = indEagleGolden.items.find((i) => i.activity.includes('Indoor open play'))!;
-    expect(indoorOp.unitsToBreakEven).toBeCloseTo(60, 10);
+    expect(indoorOp.unitsToBreakEven).toBeCloseTo(100, 10);
+
+    const kidGoldenFreedom = rows.find(
+      (r) => r.from === 'Kid Golden add-on' && r.to === 'Kid Freedom add-on',
+    )!;
+    expect(kidGoldenFreedom.feeGap).toBe(50);
   });
 
   it('sensitivity returns sorted swings in both separate and grouped modes', () => {

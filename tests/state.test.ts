@@ -36,11 +36,10 @@ describe('state persistence, grouped inputs & saved scenarios', () => {
     expect(decoded).toEqual(state);
   });
 
-  it('syncs grouped inputs without double-counting court hours', () => {
+  it('syncs grouped per-person inputs including court hours', () => {
     const [a1, a2] = mergePairForTogether(DEFAULT_INPUT[0], DEFAULT_INPUT[1]);
-    // Combined couple court hours: 15 + 10 = 25, 50 + 40 = 90; A2 gets 0
-    expect(a1.courtHours).toEqual({ min: 0, mode: 25, max: 90 });
-    expect(a2.courtHours).toEqual({ min: 0, mode: 0, max: 0 });
+    expect(a1.courtHours).toEqual(DEFAULT_INPUT[0].courtHours);
+    expect(a2.courtHours).toEqual(a1.courtHours);
     expect(a2.openPlay).toEqual(a1.openPlay);
 
     const synced = syncGroupedInput([a1, DEFAULT_INPUT[1], DEFAULT_INPUT[2], DEFAULT_INPUT[3]], {
@@ -48,23 +47,43 @@ describe('state persistence, grouped inputs & saved scenarios', () => {
       kidsTogether: true,
     });
     expect(synced[1].openPlay).toEqual(synced[0].openPlay);
-    expect(synced[1].courtHours).toEqual({ min: 0, mode: 0, max: 0 });
+    expect(synced[1].courtHours).toEqual(synced[0].courtHours);
     expect(synced[3].openPlay).toEqual(synced[2].openPlay);
-    expect(synced[3].courtHours).toEqual({ min: 0, mode: 0, max: 0 });
+    expect(synced[3].courtHours).toEqual(synced[2].courtHours);
   });
 
-  it('loads legacy state without inputMode/viewMode and infers separate mode', () => {
+  it('migrates legacy Dec-7 state (dailyDiscount + full-court rates) to Dec-29 per-player defaults', () => {
     const s = defaultState();
     const legacy = {
       input: DEFAULT_INPUT, // A1 and A2 differ
       settings: s.settings,
-      pricing: s.pricing,
+      pricing: {
+        rates: {
+          daily: { opOut: 5, opIn: 10, crOut: 10, crIn: 20, evOut: 10, evIn: 15 },
+          eagle: { opOut: 0, opIn: 5, crOut: 4, crIn: 8, evOut: 3, evIn: 5 },
+          golden: { opOut: 0, opIn: 0, crOut: 4, crIn: 4, evOut: 3, evIn: 3 },
+          freedom: { opOut: 0, opIn: 0, crOut: 0, crIn: 0, evOut: 0, evIn: 0 },
+        },
+        individualFee: s.pricing.individualFee,
+        coupleFee: s.pricing.coupleFee,
+        kidFee: { eagleAddOn: 50, goldenAddOn: 100, freedomAddOn: 100, junior: 300 },
+        gopb: { keep: true, familyFee: 80, dailyDiscount: 2, coveredRule: 'allPaidAdults' },
+        freedomAllowsGoldenAddOn: true,
+      },
     };
     const parsed = validateState(legacy);
     expect(parsed).not.toBeNull();
     expect(parsed!.inputMode.adultsTogether).toBe(false);
     expect(parsed!.inputMode.kidsTogether).toBe(true);
     expect(parsed!.viewMode).toBe('simple');
+    expect(parsed!.pricing.rates.daily.crOut).toBe(2.5);
+    expect(parsed!.pricing.rates.daily.crIn).toBe(5);
+    expect(parsed!.pricing.rates.eagle.opIn).toBe(3);
+    expect(parsed!.pricing.rates.eagle.crOut).toBe(1);
+    expect(parsed!.pricing.kidFee.freedomAddOn).toBe(150);
+    expect(parsed!.pricing.gopb.dailyEventDiscount).toBe(2);
+    expect(parsed!.pricing.gopb.dailyCourtDiscount).toBe(0.5);
+    expect(parsed!.pricing.earlyBird.enabled).toBe(false);
   });
 
   it('falls back silently to defaults on corrupt or invalid state', () => {

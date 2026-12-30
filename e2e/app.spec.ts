@@ -31,7 +31,7 @@ test.describe('KBPP Membership Analyzer E2E', () => {
     const capCard = page.getByTestId('cap-card');
     await expect(capCard).toBeVisible();
     await expect(capCard).toContainText('Freedom add-on');
-    await expect(capCard).toContainText('$2,045');
+    await expect(capCard).toContainText('$2,145');
 
     const driversSection = page.getByTestId('price-drivers');
     await expect(driversSection).toBeVisible();
@@ -52,6 +52,11 @@ test.describe('KBPP Membership Analyzer E2E', () => {
     await expect(page.getByTestId('btn-view-detailed')).toHaveAttribute('aria-pressed', 'true');
     await page.getByTestId('btn-view-simple').click();
     await expect(page.getByTestId('btn-view-simple')).toHaveAttribute('aria-pressed', 'true');
+
+    // Enable Phase 1 Early Bird toggle and re-run → annualized cap drops to $1,839 (2145 * 12/14)
+    await page.getByTestId('chk-early-bird').check();
+    await page.getByTestId('btn-run').click();
+    await expect(page.getByTestId('cap-card')).toContainText('$1,839', { timeout: 10_000 });
   });
 
   test('validates min <= mode <= max and disables Run on error', async ({ page }) => {

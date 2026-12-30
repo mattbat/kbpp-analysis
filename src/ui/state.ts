@@ -44,29 +44,28 @@ function cloneRange(r: Range): Range {
 
 /**
  * Normalizes a HouseholdInput so that when adultsTogether or kidsTogether is true,
- * the second person mirrors the first person's per-person rates (openPlay, events, indoorPct)
- * and keeps courtHours at 0/0/0 (since court hours are entered as the combined group total).
+ * the second person mirrors the first person's per-person rates (openPlay, events,
+ * courtHours, indoorPct).
  */
 export function syncGroupedInput(input: HouseholdInput, mode: InputMode): HouseholdInput {
   const next = cloneInput(input);
   if (mode.adultsTogether) {
     next[1].openPlay = cloneRange(next[0].openPlay);
     next[1].events = cloneRange(next[0].events);
+    next[1].courtHours = cloneRange(next[0].courtHours);
     next[1].indoorPct = cloneRange(next[0].indoorPct);
-    next[1].courtHours = { min: 0, mode: 0, max: 0 };
   }
   if (mode.kidsTogether) {
     next[3].openPlay = cloneRange(next[2].openPlay);
     next[3].events = cloneRange(next[2].events);
+    next[3].courtHours = cloneRange(next[2].courtHours);
     next[3].indoorPct = cloneRange(next[2].indoorPct);
-    next[3].courtHours = { min: 0, mode: 0, max: 0 };
   }
   return next;
 }
 
 /**
- * Combines A1+A2 (or K1+K2) court hours when switching from Separate -> Together
- * so no court hours are lost when collapsing two cards into one.
+ * Mirrors person 1's per-person ranges onto person 2 when switching Separate -> Together.
  */
 export function mergePairForTogether(
   first: PersonInput,
@@ -76,18 +75,14 @@ export function mergePairForTogether(
     name: first.name,
     openPlay: cloneRange(first.openPlay),
     events: cloneRange(first.events),
-    courtHours: {
-      min: first.courtHours.min + second.courtHours.min,
-      mode: first.courtHours.mode + second.courtHours.mode,
-      max: first.courtHours.max + second.courtHours.max,
-    },
+    courtHours: cloneRange(first.courtHours),
     indoorPct: cloneRange(first.indoorPct),
   };
   const mergedSecond: PersonInput = {
     name: second.name,
     openPlay: cloneRange(first.openPlay),
     events: cloneRange(first.events),
-    courtHours: { min: 0, mode: 0, max: 0 },
+    courtHours: cloneRange(first.courtHours),
     indoorPct: cloneRange(first.indoorPct),
   };
   return [mergedFirst, mergedSecond];
@@ -95,7 +90,6 @@ export function mergePairForTogether(
 
 export function defaultState(): AppState {
   const baseInput = cloneInput(DEFAULT_INPUT);
-  // Default to grouped adult & kid inputs with combined couple court hours (15+10=25, 0+0=0, 50+40=90).
   const [a1, a2] = mergePairForTogether(baseInput[0], baseInput[1]);
   const [k1, k2] = mergePairForTogether(baseInput[2], baseInput[3]);
   return {
@@ -221,10 +215,59 @@ function parsePricing(raw: unknown): PricingConfig | null {
   if (
     typeof gopb.keep !== 'boolean' ||
     !isFiniteNonNeg(gopb.familyFee) ||
-    !isFiniteNonNeg(gopb.dailyDiscount) ||
     (gopb.coveredRule !== 'allPaidAdults' && gopb.coveredRule !== 'anyPaidAdult')
   ) {
     return null;
+  }
+
+  // Support both current (dailyEventDiscount + dailyCourtDiscount) and legacy (dailyDiscount) formats.
+  const isLegacyGopb = gopb.dailyEventDiscount === undefined && gopb.dailyCourtDiscount === undefined;
+  let dailyEventDiscount: number;
+  let dailyCourtDiscount: number;
+  if (isLegacyGopb) {
+    if (!isFiniteNonNeg(gopb.dailyDiscount)) return null;
+    dailyEventDiscount = gopb.dailyDiscount;
+    dailyCourtDiscount = DEFAULT_PRICING.gopb.dailyCourtDiscount;
+  } else {
+    if (!isFiniteNonNeg(gopb.dailyEventDiscount) || !isFiniteNonNeg(gopb.dailyCourtDiscount)) {
+      return null;
+    }
+    dailyEventDiscount = gopb.dailyEventDiscount;
+    dailyCourtDiscount = gopb.dailyCourtDiscount;
+  }
+
+  // Parse Early Bird config (optional in legacy states).
+  let earlyBird = clonePricing(DEFAULT_PRICING).earlyBird;
+  if (c.earlyBird !== undefined) {
+    if (!c.earlyBird || typeof c.earlyBird !== 'object') return null;
+    const eb = c.earlyBird as Record<string, unknown>;
+    if (
+      typeof eb.enabled !== 'boolean' ||
+      !isFiniteNonNeg(eb.bonusMonths) ||
+      !eb.freeEvents ||
+      typeof eb.freeEvents !== 'object'
+    ) {
+      return null;
+    }
+    const fe = eb.freeEvents as Record<string, unknown>;
+    if (
+      !isFiniteNonNeg(fe.eagleInd) ||
+      !isFiniteNonNeg(fe.eagleCouple) ||
+      !isFiniteNonNeg(fe.goldenInd) ||
+      !isFiniteNonNeg(fe.goldenCouple)
+    ) {
+      return null;
+    }
+    earlyBird = {
+      enabled: eb.enabled,
+      bonusMonths: eb.bonusMonths,
+      freeEvents: {
+        eagleInd: fe.eagleInd,
+        eagleCouple: fe.eagleCouple,
+        goldenInd: fe.goldenInd,
+        goldenCouple: fe.goldenCouple,
+      },
+    };
   }
 
   if (typeof c.freedomAllowsGoldenAddOn !== 'boolean') return null;
@@ -236,8 +279,35 @@ function parsePricing(raw: unknown): PricingConfig | null {
         : null;
   if (freedomAllowsFreedomAddOn === null) return null;
 
+  const finalRates = parsedRates as Record<(typeof TIERS)[number], UsageRates>;
+  let finalFreedomAddOn = freedomAddOnFee;
+
+  // Migrate unmodified Dec-7 full-court defaults cleanly to Dec-29 per-player defaults.
+  if (
+    isLegacyGopb &&
+    finalRates.daily.crOut === 10 &&
+    finalRates.daily.crIn === 20 &&
+    finalRates.eagle.crOut === 4 &&
+    finalRates.eagle.crIn === 8 &&
+    finalRates.golden.crOut === 4 &&
+    finalRates.golden.crIn === 4
+  ) {
+    finalRates.daily.crOut = DEFAULT_PRICING.rates.daily.crOut;
+    finalRates.daily.crIn = DEFAULT_PRICING.rates.daily.crIn;
+    finalRates.eagle.crOut = DEFAULT_PRICING.rates.eagle.crOut;
+    finalRates.eagle.crIn = DEFAULT_PRICING.rates.eagle.crIn;
+    finalRates.golden.crOut = DEFAULT_PRICING.rates.golden.crOut;
+    finalRates.golden.crIn = DEFAULT_PRICING.rates.golden.crIn;
+    if (finalRates.eagle.opIn === 5) {
+      finalRates.eagle.opIn = DEFAULT_PRICING.rates.eagle.opIn;
+    }
+    if (finalFreedomAddOn === 100) {
+      finalFreedomAddOn = DEFAULT_PRICING.kidFee.freedomAddOn;
+    }
+  }
+
   return {
-    rates: parsedRates as Record<(typeof TIERS)[number], UsageRates>,
+    rates: finalRates,
     individualFee: {
       daily: ind.daily,
       eagle: ind.eagle,
@@ -252,15 +322,17 @@ function parsePricing(raw: unknown): PricingConfig | null {
     kidFee: {
       eagleAddOn: kid.eagleAddOn,
       goldenAddOn: kid.goldenAddOn,
-      freedomAddOn: freedomAddOnFee,
+      freedomAddOn: finalFreedomAddOn,
       junior: kid.junior,
     },
     gopb: {
       keep: gopb.keep,
       familyFee: gopb.familyFee,
-      dailyDiscount: gopb.dailyDiscount,
+      dailyEventDiscount,
+      dailyCourtDiscount,
       coveredRule: gopb.coveredRule,
     },
+    earlyBird,
     freedomAllowsGoldenAddOn: c.freedomAllowsGoldenAddOn,
     freedomAllowsFreedomAddOn,
   };
@@ -306,10 +378,8 @@ function inferTogether(a: PersonInput, b: PersonInput): boolean {
   return (
     rangesEqual(a.openPlay, b.openPlay) &&
     rangesEqual(a.events, b.events) &&
-    rangesEqual(a.indoorPct, b.indoorPct) &&
-    b.courtHours.min === 0 &&
-    b.courtHours.mode === 0 &&
-    b.courtHours.max === 0
+    rangesEqual(a.courtHours, b.courtHours) &&
+    rangesEqual(a.indoorPct, b.indoorPct)
   );
 }
 

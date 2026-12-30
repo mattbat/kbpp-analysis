@@ -262,7 +262,7 @@ function renderCapComparisonCard(
       : '';
 
   const assumptionNote = cfg.freedomAllowsFreedomAddOn
-    ? `Assumes Freedom Eagle kid add-ons at ${fmtMoney(cfg.kidFee.freedomAddOn)}/kid ($0 usage, editable in Advanced pricing).`
+    ? `Assumes Freedom Eagle kid add-ons at ${fmtMoney(cfg.kidFee.freedomAddOn)}/kid ($0 usage, editable in Advanced pricing)${cfg.earlyBird.enabled ? `, annualized for Phase 1 Early Bird (${12 + cfg.earlyBird.bonusMonths} months for the price of 12)` : ''}.`
     : `Freedom kid add-ons are disabled in Advanced pricing; cap uses Golden kid add-ons.`;
 
   return `
@@ -555,7 +555,7 @@ function renderPeopleBreakdown(
             </tr>
             ${usageRows.join('')}
             <tr>
-              <td>Household court reservations (mean, top-tier booker)</td>
+              <td>Reserved court fees (mean, per-player across household)</td>
               <td>${fmtMoney(bd.court)}</td>
             </tr>
             <tr class="total-row">
@@ -639,13 +639,16 @@ function renderConsiderations(
   }
 
   bullets.push(
+    `<strong>Per-player court billing (Town Hall rule):</strong> Court reservation fees are charged to each player on the court based on their own membership tier (full court ÷ 4: Daily $${cfg.rates.daily.crOut}/$${cfg.rates.daily.crIn}, Eagle $${cfg.rates.eagle.crOut}/$${cfg.rates.eagle.crIn}, Golden $${cfg.rates.golden.crOut}/$${cfg.rates.golden.crIn}, Freedom $0). One family member on Freedom Eagle does not make courts free for other family members.`,
+  );
+  bullets.push(
     `<strong>Couple discount:</strong> Couple rates (Eagle ${fmtMoney(cfg.coupleFee.eagle)}, Golden Eagle ${fmtMoney(cfg.coupleFee.golden)}, Freedom Eagle ${fmtMoney(cfg.coupleFee.freedom)}) apply only when both adults choose the same paid tier. Mixed-tier adult plans are priced as two individual memberships.`,
   );
   bullets.push(
-    `<strong>Booking windows:</strong> Daily 2 days in advance, Eagle 7 days, Golden Eagle and Freedom Eagle 12 days.`,
+    `<strong>Booking windows:</strong> Standard: Daily 2 days, Eagle 7 days, Golden &amp; Freedom 12 days. Phase 1 Early Bird extends this to 10 days on Eagle and 15 days on Golden &amp; Freedom.`,
   );
   bullets.push(
-    `<strong>Concurrent court limit:</strong> Each membership can hold only one concurrent court reservation at a time.`,
+    `<strong>Concurrent court limit &amp; no-shows:</strong> Each membership can hold 1 concurrent court reservation at a time. Check-in is required; no-shows or playing without registering are charged $5/hr.`,
   );
   bullets.push(
     `<strong>Weather sensitivity:</strong> Rain can cancel outdoor reservations, and Oklahoma weather often pushes play indoors. Try raising your % indoor range to stress-test the recommendation.`,
@@ -653,7 +656,7 @@ function renderConsiderations(
 
   if (freedomWinShare < 0.5) {
     bullets.push(
-      `<strong>Behavioral effect of unlimited plans:</strong> Prepaid unlimited plans often encourage extra play. Right now plans with Freedom Eagle win ${fmtPct(freedomWinShare)} of simulated years—for a Couple Golden→Freedom jump (+${fmtMoney(cfg.coupleFee.freedom - cfg.coupleFee.golden)}), it takes about ${escapeHtml(freedomFlipHint)} to break even.`,
+      `<strong>Behavioral effect of unlimited plans:</strong> Prepaid unlimited plans often encourage extra play. Right now plans with Freedom Eagle win ${fmtPct(freedomWinShare)} of simulated years—for a Couple Golden→Freedom jump (+${fmtMoney(cfg.coupleFee.freedom - cfg.coupleFee.golden)}/yr standard), it takes about ${escapeHtml(freedomFlipHint)} to break even.`,
     );
   } else {
     bullets.push(
@@ -662,16 +665,18 @@ function renderConsiderations(
   }
 
   bullets.push(
-    `<strong>GOPB rules:</strong> Under your current setting (${cfg.gopb.coveredRule === 'allPaidAdults' ? 'both adults must hold paid KBPP plans' : 'at least one paid adult covers GOPB'}), paid plans waive the ${fmtMoney(cfg.gopb.familyFee)} GOPB family fee. When GOPB is paid separately on Daily, Daily events and Daily court bookings receive a $${cfg.gopb.dailyDiscount} discount (open play is not discounted).`,
+    `<strong>GOPB rules:</strong> Under your current setting (${cfg.gopb.coveredRule === 'allPaidAdults' ? 'both adults must hold paid KBPP plans' : 'at least one paid adult covers GOPB'}), paid plans waive the ${fmtMoney(cfg.gopb.familyFee)} GOPB family fee (extending an existing term by 12 months). On Daily with GOPB, members get $${cfg.gopb.dailyEventDiscount} off club events and $${cfg.gopb.dailyCourtDiscount.toFixed(2)}/hr per-person off courts (must call the club to apply; open play is not discounted).`,
   );
   bullets.push(
-    `<strong>Exclusions:</strong> Lessons, clinics, drills, tournaments, and special events are billed separately on every plan.`,
+    `<strong>Covered events vs billed separately:</strong> Regular club events (Round Robins, King/Queen of the Court, Shootouts, Cream of the Crop, Up &amp; Down the River) use your plan's club event rate. Ladders, Leagues, DUPR sessions, lessons, clinics, drills, and tournaments are billed separately on every plan (including Freedom Eagle). Daily members taking a lesson also pay +$10 indoor daily rate.`,
   );
   bullets.push(
-    `<strong>Easy 3-Pay:</strong> 0% interest financing does not change total annual cost.`,
+    `<strong>Payment options:</strong> Phase 1 Early Bird requires Pay in Full (card charged Feb 1, 2027). Starting Feb 1 on standard plans, Easy 3-Pay (0% interest) is available on all tiers and monthly billing ($35/mo, 2 months up front) is available on Eagle Outdoor only.`,
   );
   bullets.push(
-    `<strong>Early Bird excluded:</strong> Phase 1 Early Bird (Dec 11 – Jan 17) perks such as free months and bonus events are excluded from this standard-pricing analysis and would make paid memberships slightly cheaper in year 1.`,
+    cfg.earlyBird.enabled
+      ? `<strong>Phase 1 Early Bird is ON:</strong> Paid memberships &amp; attached kid add-ons are annualized over ${12 + cfg.earlyBird.bonusMonths} months (Feb 1, 2027 – Apr 1, 2028) and include Phase 1 free club events (Eagle Couple ${cfg.earlyBird.freeEvents.eagleCouple}, Golden Couple ${cfg.earlyBird.freeEvents.goldenCouple}). Toggle it off in Simulation settings to compare standard 12-month renewal pricing.`
+      : `<strong>Phase 1 Early Bird (active through Jan 17) is OFF:</strong> Every Phase 1 plan—including Freedom Eagle—gets ${cfg.earlyBird.bonusMonths} free months (14 months for the price of 12) plus free club events on Eagle &amp; Golden. Turn on the Early Bird toggle in Simulation settings to include these year-1 perks.`,
   );
 
   return `
@@ -777,7 +782,7 @@ function renderShowYourWork(
                   <th>Indiv.</th>
                   <th>Couple</th>
                   <th>Open play out/in</th>
-                  <th>Court/hr out/in</th>
+                  <th>Court/person/hr out/in</th>
                   <th>Events out/in</th>
                 </tr>
               </thead>
@@ -829,20 +834,19 @@ function renderShowYourWork(
 
         <div class="work-section">
           <h4>4. Cost formula &amp; GOPB rules</h4>
-          <pre class="formula-block">bookerTier = adult tier with max TIER_RANK
-disc(tier) = (tier === 'daily' &amp;&amp; gopbMember) ? ${cfg.gopb.dailyDiscount} : 0
+          <pre class="formula-block">evDisc(tier) = (tier === 'daily' &amp;&amp; gopbMember) ? ${cfg.gopb.dailyEventDiscount} : 0
+crDisc(tier) = (tier === 'daily' &amp;&amp; gopbMember) ? ${cfg.gopb.dailyCourtDiscount} : 0
 inside = round(count * indoorPct / 100), outside = count - inside
 
-usage_i = opOut*r.opOut + opIn*r.opIn
-        + evOut*max(0, r.evOut - disc(tier_i))
-        + evIn *max(0, r.evIn  - disc(tier_i))
+For each person i (using that person's own tier r = rates[tier_i]):
+  op_i    = opOut*r.opOut + opIn*r.opIn
+  ev_i    = evOut*max(0, r.evOut - evDisc(tier_i)) + evIn*max(0, r.evIn - evDisc(tier_i))
+  court_i = crOut*max(0, r.crOut - crDisc(tier_i)) + crIn*max(0, r.crIn - crDisc(tier_i))
 
-court   = Σ(hOut)*max(0, rb.crOut - disc(bookerTier))
-        + Σ(hIn) *max(0, rb.crIn  - disc(bookerTier))
+total = fixedAdults + fixedKids + gopbPaid + Σ(op_i + ev_i + court_i) - earlyBirdFreeEventCredit
 
-total   = fixedAdults + fixedKids + gopbPaid + Σ(usage_i) + court
-
-GOPB rule: covered = ${cfg.gopb.coveredRule === 'allPaidAdults' ? '(a1 != daily && a2 != daily)' : '(a1 != daily || a2 != daily)'}; keep = ${cfg.gopb.keep}; familyFee = $${cfg.gopb.familyFee}.</pre>
+GOPB rule: covered = ${cfg.gopb.coveredRule === 'allPaidAdults' ? '(a1 != daily && a2 != daily)' : '(a1 != daily || a2 != daily)'}; keep = ${cfg.gopb.keep}; familyFee = $${cfg.gopb.familyFee}.
+Early Bird: ${cfg.earlyBird.enabled ? `ON (${12 + cfg.earlyBird.bonusMonths} mo for price of 12 → annualize paid fees × 12/${12 + cfg.earlyBird.bonusMonths}; free events: Eagle ${cfg.earlyBird.freeEvents.eagleInd}/${cfg.earlyBird.freeEvents.eagleCouple}, Golden ${cfg.earlyBird.freeEvents.goldenInd}/${cfg.earlyBird.freeEvents.goldenCouple})` : 'OFF (standard 12-month pricing)'}.</pre>
         </div>
 
         <div class="work-section">
